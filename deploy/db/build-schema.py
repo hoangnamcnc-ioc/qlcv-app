@@ -13,7 +13,7 @@ def idem(sql):
 out = []
 out.append("""-- ============================================================
 --  QLCV — LƯỢC ĐỒ CƠ SỞ DỮ LIỆU CHO CÀI MỚI (không có dữ liệu cũ)
---  Tự sinh bằng deploy/db/build-schema.py từ: bảng nền (supabase/99) + các file đánh số 02..51 (theo thứ tự) + bước hoàn thiện quyền.
+--  Tự sinh bằng deploy/db/build-schema.py từ: bảng nền (supabase/99) + các file đánh số 02..52 (theo thứ tự) + bước hoàn thiện quyền.
 --  Chạy MỘT LẦN trên CSDL trống (deploy/db/apply-schema.sh). KHÔNG chạy trên CSDL đang có dữ liệu thật.
 -- ============================================================
 """)

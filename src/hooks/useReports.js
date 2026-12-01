@@ -5,6 +5,7 @@ const EMPTY_MONTH = { total: 0, resolved: 0, done: 0, over: 0, completedLate: 0,
 import { isCompletedStatus, parseJSON, pendingApprovalDays, parseNowStr, workingDaysBetween } from "../helpers";
 import { w, sumW, staffScore, managerScore } from "../scoring";
 import { kpiCfgFor, rankMinMonths, groupCoefCfg, supportCoefCfg } from "../kpiConfig";
+import { hoursSummary } from "../workHours";
 import { commonFinal } from "../kpiFramework";
 
 // Toàn bộ logic tính hiệu suất/báo cáo: tổng hợp theo phòng ban, công thức điểm hiệu suất tháng,
@@ -43,7 +44,7 @@ export const SUPPORT_WEIGHT = { hard: 1, medium: 0.5, easy: 0.25 };
 // Chức danh (nhãn nhân viên) được coi là CẤP QUẢN LÝ — chấm "điểm điều hành" theo kết quả phòng, xếp hạng riêng.
 export const MANAGER_EMP_ROLES = ["Trưởng phòng", "Phó trưởng phòng", "TP. HCTH", "PP. HCTH"];
 
-export default function useReports({ computed, computedGlobal, employees, currentUser, overloadThreshold, projects, supportCases, otherTasks, holidays, kpiVersions, kpiKey, kpiCommon }) {
+export default function useReports({ computed, computedGlobal, employees, currentUser, overloadThreshold, projects, supportCases, otherTasks, holidays, kpiVersions, kpiKey, kpiCommon, kpiCatalog }) {
   // Báo cáo/xếp hạng dùng dữ liệu TOÀN CỤC để mọi vai trò thấy giống nhau; nếu vì lý do nào đó
   // không truyền computedGlobal thì lùi về computed (an toàn).
   const cg = computedGlobal || computed;
@@ -229,6 +230,12 @@ export default function useReports({ computed, computedGlobal, employees, curren
     const load = loadOf(eid, y, m0, all);
     const med = emp ? peerMedian(emp.dept, y, m0, all) : null;
     return { load, median: med, ratio: med && load ? Math.round(load / med * 100) / 100 : null };
+  };
+  // Giờ công được giao trong tháng so với định mức (chỉ theo dõi, không đổi điểm)
+  const catalogByCode = useMemo(() => new Map((kpiCatalog || []).map(c => [c.code, c])), [kpiCatalog]);
+  const hoursInfo = (eid, y, m0, all, annualHours, leaveDays) => {
+    const arr = applyExcuse(perfIndex.byEid.get(`${eid}|${y}|${m0}`) || []).filter(t => all || ["completed", "completed_late", "overdue"].includes(t.status));
+    return hoursSummary(arr, catalogByCode, annualHours, leaveDays);
   };
   // Khối lượng THÁNG HIỆN TẠI (mọi việc có hạn trong tháng, cả chưa xong) — hiển thị khi giao việc
   const monthLoadInfo = eid => loadInfo(eid, today.getFullYear(), today.getMonth(), true);
@@ -643,7 +650,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
   }, [execDeptSummary, watchList, staffingAdvice, dataHealth]);
 
   return {
-    monthLoadInfo, loadInfo,
+    monthLoadInfo, loadInfo, hoursInfo,
     repMonth, setRepMonth, repYear, setRepYear, repTab, setRepTab, rankYear, setRankYear,
     execDeptSummary, execMonth, setExecMonth, execYear, setExecYear, staffingAdvice, empProfile, managerBoard, managerLeaderboard, repTasks, repStats, repStatsPrev, repDeptData, repEmpData, repMonthTrend, leaderboard,
     lateReasonStats, overloadedEmps, myTrend, myTasks, myWorkList, myWorkloadCompare, myDoneList, atRiskTasks, weeklyDigest, watchList, dataHealth,

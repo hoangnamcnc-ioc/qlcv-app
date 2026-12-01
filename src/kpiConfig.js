@@ -13,17 +13,18 @@ export const KPI_DEFAULT = {
   loadBonusMax: 5,
 };
 // Cài đặt TOÀN CỤC (không theo phiên bản): mốc bắt đầu xếp loại + ngưỡng xếp loại cuối kỳ.
-export const KPI_GLOBAL_DEFAULT = { gradingStart: "2026-07", excellent: 90, good: 70, pass: 50 };
+export const KPI_GLOBAL_DEFAULT = { gradingStart: "2026-07", excellent: 90, good: 70, pass: 50, annualHours: 1888 };
 export const normalizeKpiGlobal = g => {
   const o = { ...KPI_GLOBAL_DEFAULT };
   if (g && /^\d{4}-\d{2}$/.test(g.gradingStart || "")) o.gradingStart = g.gradingStart;
-  for (const k of ["excellent", "good", "pass"]) if (g && g[k] !== "" && g[k] != null && Number.isFinite(Number(g[k]))) o[k] = Number(g[k]);
+  for (const k of ["excellent", "good", "pass", "annualHours"]) if (g && g[k] !== "" && g[k] != null && Number.isFinite(Number(g[k]))) o[k] = Number(g[k]);
   return o;
 };
 export const validateKpiGlobal = g => {
   const errs = [];
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(g.gradingStart || "")) errs.push("Tháng bắt đầu xếp loại không hợp lệ");
   if (!(g.excellent <= 100 && g.excellent > g.good && g.good > g.pass && g.pass >= 0)) errs.push("Ngưỡng phải thỏa: 100 ≥ Xuất sắc > Tốt > Hoàn thành ≥ 0");
+  if (g.annualHours != null && !(g.annualHours >= 1000 && g.annualHours <= 2500)) errs.push("Định mức giờ công năm phải từ 1000 đến 2500");
   return errs;
 };
 // group: chung | staff | mgr

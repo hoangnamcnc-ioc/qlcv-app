@@ -81,6 +81,7 @@ export default function App() {
   // Điểm tiêu chí chung (3 lượt chấm) & danh mục sản phẩm chuẩn — SQL 49 (chưa chạy thì để rỗng, app vẫn chạy)
   const [kpiCommon,setKpiCommon]=useState([]);
   const [kpiCatalog,setKpiCatalog]=useState([]);
+  const [kpiLeave,setKpiLeave]=useState({}); // ngày nghỉ ngoài phép theo tháng: {"YYYY-MM":{eid:số ngày}}
   const saveKpiCommon=async(eid,year,month,round,scores)=>{
     const id=`${eid}_${year}_${month}`;const old=kpiCommon.find(r=>r.id===id)||{id,eid,year,month};
     const row={...old,[round]:JSON.stringify(scores),updated_by:currentUser?.full_name,updated_at:nowStr()};
@@ -118,6 +119,16 @@ export default function App() {
     const{error}=(!e0&&data&&data.length)?await supabase.from("app_config").update({value}).eq("key","kpi_formula"):await supabase.from("app_config").insert({key:"kpi_formula",value});
     if(error){showToast("Lỗi lưu cấu hình KPI: "+error.message,"error");return false;}
     setKpiVersions(versions);setKpiGlobal(global);return true;
+  };
+  const saveLeaveDays=async(ym,eid,days)=>{ // đọc lại bản mới nhất trước khi ghi để không đè số của phòng khác
+    const{data,error:e0}=await supabase.from("app_config").select("value").eq("key","kpi_leave");
+    if(e0){showToast("Lỗi lưu ngày nghỉ: "+e0.message,"error");return;}
+    let doc={};try{doc=JSON.parse(data?.[0]?.value||"{}")||{};}catch{}
+    const month={...(doc[ym]||{})};if(days>0)month[eid]=days;else delete month[eid];
+    doc={...doc,[ym]:month};const value=JSON.stringify(doc);
+    const{error}=data?.length?await supabase.from("app_config").update({value}).eq("key","kpi_leave"):await supabase.from("app_config").insert({key:"kpi_leave",value});
+    if(error){showToast("Lỗi lưu ngày nghỉ: "+error.message,"error");return;}
+    setKpiLeave(doc);
   };
   const saveKpiVersion=async(from,cfg)=>{if(await saveKpiDoc(addKpiVersion(kpiVersions,from,cfg,currentUser?.full_name,new Date().toISOString()),kpiGlobal))showToast(`Đã lưu hệ số KPI — áp dụng từ ${from.split("-").reverse().join("/")}`);};
   const saveKpiGlobal=async g=>{if(await saveKpiDoc(kpiVersions,{...normalizeKpiGlobal(g),by:currentUser?.full_name,at:new Date().toISOString()}))showToast("Đã lưu mốc & ngưỡng xếp loại");};
@@ -358,7 +369,7 @@ export default function App() {
       const[{data:td},{data:ud},{data:rtd},{data:otd},{data:pjd},{data:scd},{data:cmd},{data:dgd},{data:msd}]=await Promise.all([tasksQ,supabase.from("users").select("id,username,full_name,role,employee_id"),supabase.from("recurring_templates").select("*").order("title"),supabase.from("other_tasks").select("*").order("created",{ascending:false}),supabase.from("projects").select("id,name,dept,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,deadline,ext_proposed,ext_reason,ext_requested_by,ext_requested_at"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false),fetchAll("comments","task_id,user_name,created_at","created_at"),supabase.from("approval_delegations").select("*").order("start_date",{ascending:false}),supabase.from("monthly_scores").select("*")]);
       if(!ed||ed.length===0){if(!background){await supabase.from("employees").insert(DEFAULT_EMPLOYEES);setEmployees(DEFAULT_EMPLOYEES);}}else setEmployees(ed);
       setTasks(td||[]);setUsers(ud||[]);setRecurringTemplates(rtd||[]);setOtherTasks(otd||[]);setProjectsForScoring(pjd||[]);setSupportCasesForScoring(scd||[]);setAllComments(cmd||[]);setDelegations(dgd||[]);setMonthlyScores(msd||[]);
-      try{const{data:acd}=await supabase.from("app_config").select("key,value");const kpi=(acd||[]).find(r=>r.key==="kpi_ontime");if(kpi&&kpi.value!=null&&!isNaN(parseInt(kpi.value))){setKpiOnTime(parseInt(kpi.value));localStorage.setItem("qlcv_kpi_ontime",parseInt(kpi.value));}const hol=(acd||[]).find(r=>r.key==="holidays");if(hol)setHolidays(parseJSON(hol.value,[]));const kf=(acd||[]).find(r=>r.key==="kpi_formula");if(kf){const o=parseJSON(kf.value,{});if(Array.isArray(o.versions))setKpiVersions(o.versions);if(o.global)setKpiGlobal(normalizeKpiGlobal(o.global));}const da=(acd||[]).find(r=>r.key==="dept_audit");if(da)setDeptAudit(parseJSON(da.value,[]));}catch{}
+      try{const{data:acd}=await supabase.from("app_config").select("key,value");const lv=(acd||[]).find(r=>r.key==="kpi_leave");if(lv){try{setKpiLeave(JSON.parse(lv.value)||{});}catch{}}const kpi=(acd||[]).find(r=>r.key==="kpi_ontime");if(kpi&&kpi.value!=null&&!isNaN(parseInt(kpi.value))){setKpiOnTime(parseInt(kpi.value));localStorage.setItem("qlcv_kpi_ontime",parseInt(kpi.value));}const hol=(acd||[]).find(r=>r.key==="holidays");if(hol)setHolidays(parseJSON(hol.value,[]));const kf=(acd||[]).find(r=>r.key==="kpi_formula");if(kf){const o=parseJSON(kf.value,{});if(Array.isArray(o.versions))setKpiVersions(o.versions);if(o.global)setKpiGlobal(normalizeKpiGlobal(o.global));}const da=(acd||[]).find(r=>r.key==="dept_audit");if(da)setDeptAudit(parseJSON(da.value,[]));}catch{}
       try{let{data:dpd}=await supabase.from("departments").select("*").order("ord");if(!dpd||dpd.length===0){if(!background){await supabase.from("departments").insert(DEFAULT_DEPARTMENTS);dpd=DEFAULT_DEPARTMENTS;}else dpd=null;}if(dpd){setDepartments(dpd);setDeptRows(dpd);}}catch{if(!background)setDeptRows(DEFAULT_DEPARTMENTS);}
       try{const{data:kc}=await supabase.from("kpi_common").select("*");if(kc)setKpiCommon(kc);}catch{}
       try{const kcat=[];for(let off=0;;off+=1000){const{data:pg}=await supabase.from("kpi_catalog").select("*").range(off,off+999);if(!pg)break;kcat.push(...pg);if(pg.length<1000)break;}setKpiCatalog(kcat);}catch{}
@@ -514,8 +525,8 @@ export default function App() {
     execDeptSummary, execMonth, setExecMonth, execYear, setExecYear, staffingAdvice, empProfile, managerBoard, managerLeaderboard, repTasks, repStats, repStatsPrev, repDeptData, repEmpData, repMonthTrend, leaderboard,
     lateReasonStats, overloadedEmps, myTrend, myTasks, myWorkList, myWorkloadCompare, myDoneList, atRiskTasks, weeklyDigest, watchList, dataHealth,
     empReliability, execNarrative, lateInsights,
-    calcMonthPerf, managerPerf, monthLoadInfo, loadInfo,
-  } = useReports({ computed, computedGlobal, employees, currentUser, overloadThreshold, projects: projectsForScoring, supportCases: supportCasesForScoring, otherTasks, holidays, kpiVersions, kpiKey, kpiCommon });
+    calcMonthPerf, managerPerf, monthLoadInfo, loadInfo, hoursInfo,
+  } = useReports({ computed, computedGlobal, employees, currentUser, overloadThreshold, projects: projectsForScoring, supportCases: supportCasesForScoring, otherTasks, holidays, kpiVersions, kpiKey, kpiCommon, kpiCatalog });
 
   // ── Chốt sổ điểm tháng: lưu snapshot cố định điểm hiệu suất vào monthly_scores để điểm quá khứ
   // không thay đổi khi dữ liệu sống bị sửa/xóa về sau — phục vụ phiếu xếp loại quý/năm (bình xét thi đua).
@@ -1056,7 +1067,7 @@ export default function App() {
               overloadedEmps={overloadedEmps}
               deptEmps={deptEmps}
               openCreateEmp={openCreateEmp} openEditEmp={openEditEmp}
-              deleteEmployee={deleteEmployee} updateEmployee={updateEmployee} loadInfo={loadInfo} calcMonthPerf={calcMonthPerf} managerPerf={managerPerf} initialTab={personnelTab} kpiCommon={kpiCommon} saveKpiCommon={saveKpiCommon} kpiCatalog={kpiCatalog} saveCatalogItem={saveCatalogItem} catalogProposals={catalogProposals} approveCatalogProposal={approveCatalogProposal} dismissCatalogProposal={dismissCatalogProposal} currentUser={currentUser} kpiVersions={kpiVersions} saveKpiVersion={saveKpiVersion} kpiGlobal={kpiGlobal} saveKpiGlobal={saveKpiGlobal} onLeave={leaveEmployee} onRestore={restoreEmployee}
+              deleteEmployee={deleteEmployee} updateEmployee={updateEmployee} loadInfo={loadInfo} hoursInfo={hoursInfo} kpiLeave={kpiLeave} saveLeaveDays={saveLeaveDays} calcMonthPerf={calcMonthPerf} managerPerf={managerPerf} initialTab={personnelTab} kpiCommon={kpiCommon} saveKpiCommon={saveKpiCommon} kpiCatalog={kpiCatalog} saveCatalogItem={saveCatalogItem} catalogProposals={catalogProposals} approveCatalogProposal={approveCatalogProposal} dismissCatalogProposal={dismissCatalogProposal} currentUser={currentUser} kpiVersions={kpiVersions} saveKpiVersion={saveKpiVersion} kpiGlobal={kpiGlobal} saveKpiGlobal={saveKpiGlobal} onLeave={leaveEmployee} onRestore={restoreEmployee}
               deptRows={deptRows} addDept={addDept} updateDept={updateDept} deleteDept={deleteDept} deptAudit={deptAudit}
               deptOversight={deptOversight} setDeptOverseer={setDeptOverseer}
               transferDept={transferEmployeeDept}

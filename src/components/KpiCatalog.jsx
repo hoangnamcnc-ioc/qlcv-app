@@ -85,6 +85,7 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
   const [q, setQ] = useState(""), [dept, setDept] = useState("all"), [form, setForm] = useState(null);
   const [hours, setHours] = useState(""), [sc, setSc] = useState([3, 3, 3, 3, 3]);
   const calc = difficultyCoef(hours, sc);
+  const hasHours = (items || []).some(i => "hours" in i); // cột hours chỉ có sau khi chạy SQL 52
   const list = useMemo(() => (items || []).filter(i => (dept === "all" || (dept === "common" ? !i.dept : i.dept === dept)) && (!q || norm(i.code + " " + i.name + " " + i.output).includes(norm(q)))).sort((a, b) => a.code.localeCompare(b.code)), [items, q, dept]);
   const th = { padding: "7px 8px", textAlign: "left" }, td = { padding: "6px 8px", verticalAlign: "top" };
 
@@ -102,7 +103,7 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
         ))}
         <div style={{ marginTop: 10, fontSize: 13 }}>
           {calc ? <>Độ khó TB <b>{calc.avg}</b> · Tổng điểm <b>{calc.points}</b> · <b style={{ color: "#4338ca" }}>Hệ số quy đổi {calc.coef}</b></> : <span style={{ color: "#9ca3af" }}>Nhập giờ công &gt; 0 và 5 điểm từ 1 đến 5.</span>}
-          {canEdit && calc && <button onClick={() => setForm({ code: "", name: "", output: "", grp: "N3", points: calc.points, coef: calc.coef, dept: "", note: "", active: true })} style={{ marginLeft: 10, padding: "4px 10px", border: "1px solid #c7d2fe", borderRadius: 6, background: "#eef2ff", fontSize: 12, cursor: "pointer" }}>➕ Thêm vào danh mục</button>}
+          {canEdit && calc && <button onClick={() => setForm({ code: "", name: "", output: "", grp: "N3", ...(hasHours ? { hours: Number(hours) } : {}), points: calc.points, coef: calc.coef, dept: "", note: "", active: true })} style={{ marginLeft: 10, padding: "4px 10px", border: "1px solid #c7d2fe", borderRadius: 6, background: "#eef2ff", fontSize: 12, cursor: "pointer" }}>➕ Thêm vào danh mục</button>}
         </div>
       </div>
 
@@ -123,11 +124,12 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
             <input placeholder="Tên công việc/sản phẩm" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} style={{ ...inp, gridColumn: "1 / 3" }} />
             <input placeholder="Sản phẩm đầu ra" value={form.output || ""} onChange={e => setForm({ ...form, output: e.target.value })} style={inp} />
             <select value={form.grp || "N3"} onChange={e => setForm({ ...form, grp: e.target.value })} style={inp}>{GROUPS.map(g => <option key={g}>{g}</option>)}</select>
+            {hasHours && <input type="number" min={0} step={0.25} placeholder="Giờ công" value={form.hours ?? ""} onChange={e => setForm({ ...form, hours: e.target.value })} style={inp} />}
             <input type="number" placeholder="Điểm" value={form.points ?? ""} onChange={e => setForm({ ...form, points: e.target.value })} style={inp} />
             <input type="number" step={0.1} placeholder="Hệ số quy đổi" value={form.coef ?? ""} onChange={e => setForm({ ...form, coef: e.target.value })} style={inp} />
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <button disabled={!form.code || !form.name || !(Number(form.coef) > 0)} onClick={async () => { if (await onSave({ ...form, points: form.points === "" || form.points == null ? null : Number(form.points), coef: Number(form.coef), dept: form.dept || null })) setForm(null); }} style={{ padding: "8px 14px", border: "none", borderRadius: 8, background: "#4f46e5", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>💾 Lưu</button>
+            <button disabled={!form.code || !form.name || !(Number(form.coef) > 0)} onClick={async () => { if (await onSave({ ...form, points: form.points === "" || form.points == null ? null : Number(form.points), coef: Number(form.coef), dept: form.dept || null, ...(hasHours ? { hours: Number(form.hours) > 0 ? Number(form.hours) : null } : {}) })) setForm(null); }} style={{ padding: "8px 14px", border: "none", borderRadius: 8, background: "#4f46e5", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>💾 Lưu</button>
             <button onClick={() => setForm(null)} style={{ padding: "8px 14px", border: "1px solid #d1d5db", borderRadius: 8, background: "#f9fafb", fontSize: 13, cursor: "pointer" }}>Hủy</button>
           </div>
         </div>
@@ -143,12 +145,12 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
         {!(items || []).length && <div style={{ fontSize: 12.5, color: "#9ca3af" }}>Danh mục đang trống — chạy SQL 49 và 49b (supabase/) để nạp danh mục từ tài liệu KPI.</div>}
         <div style={{ overflowX: "auto", maxHeight: 460, overflowY: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-            <thead style={{ position: "sticky", top: 0, background: "#f9fafb" }}><tr style={{ color: "#6b7280" }}><th style={th}>Mã</th><th style={th}>Công việc / sản phẩm</th><th style={th}>Nhóm</th><th style={th}>Điểm</th><th style={th}>Hệ số</th><th style={th}>Phạm vi</th>{canEdit && <th style={th} />}</tr></thead>
+            <thead style={{ position: "sticky", top: 0, background: "#f9fafb" }}><tr style={{ color: "#6b7280" }}><th style={th}>Mã</th><th style={th}>Công việc / sản phẩm</th><th style={th}>Nhóm</th>{hasHours && <th style={th}>Giờ</th>}<th style={th}>Điểm</th><th style={th}>Hệ số</th><th style={th}>Phạm vi</th>{canEdit && <th style={th} />}</tr></thead>
             <tbody>{list.map(i => (
               <tr key={i.code} style={{ borderTop: "1px solid #f3f4f6", opacity: i.active === false ? 0.5 : 1 }}>
                 <td style={{ ...td, whiteSpace: "nowrap", color: "#6b7280" }}>{i.code}</td>
                 <td style={td}>{i.name}{i.output && <div style={{ fontSize: 11, color: "#9ca3af" }}>→ {i.output}</div>}</td>
-                <td style={td}>{i.grp}</td><td style={td}>{i.points}</td><td style={{ ...td, fontWeight: 700, color: "#4338ca" }}>{i.coef}</td>
+                <td style={td}>{i.grp}</td>{hasHours && <td style={td}>{i.hours ?? "—"}</td>}<td style={td}>{i.points}</td><td style={{ ...td, fontWeight: 700, color: "#4338ca" }}>{i.coef}</td>
                 <td style={{ ...td, fontSize: 11.5 }}>{i.dept ? deptLabel(i.dept) : "Chung"}</td>
                 {canEdit && <td style={td}><button onClick={() => setForm({ ...i })} style={{ border: "none", background: "none", cursor: "pointer" }} title="Sửa">✏️</button></td>}
               </tr>

@@ -12,7 +12,7 @@ const fmtYm = s => s.split("-").reverse().join("/");
 export default function KpiConfig({ versions, canEdit, onSave, kpiGlobal, onSaveGlobal, card, inp }) {
   const [gd, setGd] = useState(null);
   const gcur = gd || kpiGlobal || KPI_GLOBAL_DEFAULT;
-  const gnum = { gradingStart: gcur.gradingStart, excellent: Number(gcur.excellent), good: Number(gcur.good), pass: Number(gcur.pass) };
+  const gnum = { gradingStart: gcur.gradingStart, excellent: Number(gcur.excellent), good: Number(gcur.good), pass: Number(gcur.pass), annualHours: Number(gcur.annualHours) };
   const gerrs = validateKpiGlobal(gnum);
   const gchanged = Object.keys(KPI_GLOBAL_DEFAULT).some(k => String(gnum[k]) !== String((kpiGlobal || KPI_GLOBAL_DEFAULT)[k]));
   const [from, setFrom] = useState(curMonth());
@@ -81,6 +81,7 @@ export default function KpiConfig({ versions, canEdit, onSave, kpiGlobal, onSave
           {[["excellent", "Xuất sắc ≥"], ["good", "Tốt ≥"], ["pass", "Hoàn thành ≥"]].map(([k, l]) => (
             <label key={k}>{l} <input type="number" min={0} max={100} disabled={!canEdit} value={gcur[k]} onChange={e => setGd({ ...gcur, [k]: e.target.value })} style={nBox} /></label>
           ))}
+          <label>Định mức giờ công/năm <input type="number" min={1000} max={2500} disabled={!canEdit} value={gcur.annualHours} onChange={e => setGd({ ...gcur, annualHours: e.target.value })} style={{ ...nBox, width: 80 }} /></label>
         </div>
         {gerrs.length > 0 && <div style={{ marginTop: 8, fontSize: 12.5, color: "#b91c1c" }}>{gerrs.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
         {canEdit && <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
