@@ -234,7 +234,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
   // Giờ công được giao trong tháng so với định mức (chỉ theo dõi, không đổi điểm)
   const catalogByCode = useMemo(() => new Map((kpiCatalog || []).map(c => [c.code, c])), [kpiCatalog]);
   const hoursInfo = (eid, y, m0, all, annualHours, leaveDays) => {
-    const arr = applyExcuse(perfIndex.byEid.get(`${eid}|${y}|${m0}`) || []).filter(t => all || ["completed", "completed_late", "overdue"].includes(t.status));
+    const arr = applyExcuse(perfIndex.byEid.get(`${eid}|${y}|${m0}`) || []).filter(t => all === "completed" ? isCompletedStatus(t.status) : all || ["completed", "completed_late", "overdue"].includes(t.status));
     return hoursSummary(arr, catalogByCode, annualHours, leaveDays);
   };
   // Khối lượng THÁNG HIỆN TẠI (mọi việc có hạn trong tháng, cả chưa xong) — hiển thị khi giao việc

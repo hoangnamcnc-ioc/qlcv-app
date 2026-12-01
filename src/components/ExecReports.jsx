@@ -4,6 +4,7 @@ import { DEPTS, DEPT_COLOR, deptLabel, VI_MONTHS, RATING, GRADING_START, GRADE_M
 import { isCompletedStatus, parseNowStr, fmtDate } from "../helpers";
 import { ViDate } from "./ViDate";
 import { askConfirm } from "../dialog";
+import { excellentHoursCheck } from "../workHours";
 const RATING_KEYS = ["xuat_sac", "tot", "tb", "kem"];
 
 // ── Ngưỡng xếp loại quý/năm (điểm trung bình các tháng đủ điều kiện) ──
@@ -18,7 +19,7 @@ const gradeMin = g => (g.min === 90 ? GRADE_MINS.excellent : g.min === 70 ? GRAD
 const gradeOf = (score) => GRADES.find(g => score >= gradeMin(g));
 
 // ═════════ TAB "XẾP LOẠI" — sổ điểm đã chốt theo tháng + phiếu xếp loại quý/năm ═════════
-export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncManagerSnapshots, currentUser }) {
+export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncManagerSnapshots, currentUser, hoursInfo, kpiLeave = {}, kpiGlobal }) {
   const now = new Date();
   const [gYear, setGYear] = useState(now.getFullYear());
   const [gPeriod, setGPeriod] = useState("year"); // "q1".."q4" | "year"
@@ -47,12 +48,18 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
     return [...byEid.values()].map(e => {
       const scored = periodMonths.map(m => e.months[m]).filter(r => r && r.eligible && r.score !== null);
       const avg = scored.length ? Math.round(scored.reduce((s, r) => s + r.score, 0) / scored.length) : null;
-      return { ...e, avg, eligibleMonths: scored.length, grade: avg !== null ? gradeOf(avg) : null };
+      // Điều kiện giờ công cho mức Xuất sắc (chỉ cảnh báo; không áp cho điểm điều hành của Trưởng/Phó phòng)
+      let hoursCheck = null;
+      if (hoursInfo && !e.is_manager && avg !== null && avg >= GRADE_MINS.excellent) {
+        const months = scored.map(r => hoursInfo(e.eid, gYear, r.month - 1, "completed", kpiGlobal?.annualHours || 1888, kpiLeave[`${gYear}-${String(r.month).padStart(2, "0")}`]?.[e.eid] || 0));
+        hoursCheck = excellentHoursCheck(months, kpiGlobal?.excellentHoursPct ?? 80);
+      }
+      return { ...e, avg, eligibleMonths: scored.length, grade: avg !== null ? gradeOf(avg) : null, hoursCheck };
     }).sort((a, b) => {
       if ((a.avg === null) !== (b.avg === null)) return a.avg === null ? 1 : -1;
       return (b.avg ?? 0) - (a.avg ?? 0);
     });
-  }, [monthlyScores, gYear, periodMonths]);
+  }, [monthlyScores, gYear, periodMonths, hoursInfo, kpiLeave, kpiGlobal]);
 
   const snapshotStatus = useMemo(() => periodMonths.map(m => ({ month: m, count: monthlyScores.filter(r => r.year === gYear && r.month === m).length })), [monthlyScores, gYear, periodMonths]);
 
@@ -60,7 +67,7 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
 
   const printSheet = () => {
     const rowsHtml = rows.map((e, i) => `<tr><td style="text-align:center">${i + 1}</td><td>${e.name}${e.is_manager ? " (ĐH)" : ""}</td><td style="text-align:center">${e.dept}</td>${periodMonths.map(m => { const r = e.months[m]; return `<td style="text-align:center">${r ? (r.eligible ? r.score : "KĐK") : "—"}</td>`; }).join("")}<td style="text-align:center;font-weight:700">${e.avg ?? "—"}</td><td style="text-align:center;font-weight:600">${e.grade ? e.grade.label : "Chưa đủ dữ liệu"}</td></tr>`).join("");
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phiếu xếp loại ${periodLabel}</title><style>body{font-family:"Times New Roman",serif;padding:28px;color:#111}h1{font-size:17px;text-align:center;text-transform:uppercase;margin-bottom:2px}h2{font-size:13px;text-align:center;font-weight:400;color:#444;margin-top:0}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12.5px}th,td{border:1px solid #333;padding:6px 8px}th{background:#f0f0f0}.sign{display:flex;justify-content:space-between;margin-top:36px;font-size:13px;text-align:center}.sign div{width:45%}.note{font-size:11.5px;color:#555;margin-top:12px;font-style:italic}@media print{button{display:none}}</style></head><body><h1>Phiếu tổng hợp xếp loại hiệu suất công việc</h1><h2>Trung tâm Giám sát, Điều hành Đô thị thông minh tỉnh Đắk Lắk — Kỳ đánh giá: ${periodLabel}</h2><table><thead><tr><th>TT</th><th>Họ và tên</th><th>Phòng</th>${periodMonths.map(m => `<th>T${m}</th>`).join("")}<th>Điểm TB</th><th>Xếp loại</th></tr></thead><tbody>${rowsHtml}</tbody></table><div class="note">Điểm lấy từ sổ điểm đã chốt hàng tháng (KĐK = tháng đó chưa đủ điều kiện chấm điểm, không tính vào trung bình). Ngưỡng xếp loại: ≥90 Hoàn thành xuất sắc · ≥75 Hoàn thành tốt · ≥50 Hoàn thành · &lt;50 Không hoàn thành.</div><div class="sign"><div>NGƯỜI LẬP BIỂU<br/><br/><br/><br/>${currentUser?.full_name || ""}</div><div>GIÁM ĐỐC<br/><br/><br/><br/></div></div><script>window.onload=()=>window.print()<\/script></body></html>`;
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phiếu xếp loại ${periodLabel}</title><style>body{font-family:"Times New Roman",serif;padding:28px;color:#111}h1{font-size:17px;text-align:center;text-transform:uppercase;margin-bottom:2px}h2{font-size:13px;text-align:center;font-weight:400;color:#444;margin-top:0}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12.5px}th,td{border:1px solid #333;padding:6px 8px}th{background:#f0f0f0}.sign{display:flex;justify-content:space-between;margin-top:36px;font-size:13px;text-align:center}.sign div{width:45%}.note{font-size:11.5px;color:#555;margin-top:12px;font-style:italic}@media print{button{display:none}}</style></head><body><h1>Phiếu tổng hợp xếp loại hiệu suất công việc</h1><h2>Trung tâm Giám sát, Điều hành Đô thị thông minh tỉnh Đắk Lắk — Kỳ đánh giá: ${periodLabel}</h2><table><thead><tr><th>TT</th><th>Họ và tên</th><th>Phòng</th>${periodMonths.map(m => `<th>T${m}</th>`).join("")}<th>Điểm TB</th><th>Xếp loại</th></tr></thead><tbody>${rowsHtml}</tbody></table><div class="note">Điểm lấy từ sổ điểm đã chốt hàng tháng (KĐK = tháng đó chưa đủ điều kiện chấm điểm, không tính vào trung bình). Ngưỡng xếp loại: ≥${GRADE_MINS.excellent} Hoàn thành xuất sắc · ≥${GRADE_MINS.good} Hoàn thành tốt · ≥${GRADE_MINS.pass} Hoàn thành · &lt;${GRADE_MINS.pass} Không hoàn thành.</div><div class="sign"><div>NGƯỜI LẬP BIỂU<br/><br/><br/><br/>${currentUser?.full_name || ""}</div><div>GIÁM ĐỐC<br/><br/><br/><br/></div></div><script>window.onload=()=>window.print()<\/script></body></html>`;
     const w = window.open("", "_blank"); if (w) { w.document.write(html); w.document.close(); }
   };
 
@@ -94,7 +101,7 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
     </div>
 
     <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
-      <div style={{ padding: "8px 16px", borderBottom: "1px solid #e5e7eb", fontSize: 11, color: "#9ca3af" }}>Điểm lấy từ sổ đã chốt (không đổi khi dữ liệu sống bị sửa) · Điểm TB = trung bình các tháng đủ điều kiện · Ngưỡng: ≥90 HTXS · ≥75 HT tốt · ≥50 HT · &lt;50 KHT · <span style={{ color: "#075985" }}>🏛️ ĐH = Trưởng/Phó phòng chấm theo điểm điều hành (kết quả cả phòng)</span> · <span style={{ color: "#b45309" }}>📌 Xếp loại tính từ T{GRADING_START.month}/{GRADING_START.year} (tháng trước đó là thử nghiệm, không tính)</span></div>
+      <div style={{ padding: "8px 16px", borderBottom: "1px solid #e5e7eb", fontSize: 11, color: "#9ca3af" }}>Điểm lấy từ sổ đã chốt (không đổi khi dữ liệu sống bị sửa) · Điểm TB = trung bình các tháng đủ điều kiện · Ngưỡng: ≥{GRADE_MINS.excellent} HTXS · ≥{GRADE_MINS.good} HT tốt · ≥{GRADE_MINS.pass} HT · &lt;{GRADE_MINS.pass} KHT · <b>⚠</b> = cảnh báo giờ công (đang chạy thử, không đổi xếp loại; giờ tính theo dữ liệu hiện tại) · <span style={{ color: "#075985" }}>🏛️ ĐH = Trưởng/Phó phòng chấm theo điểm điều hành (kết quả cả phòng)</span> · <span style={{ color: "#b45309" }}>📌 Xếp loại tính từ T{GRADING_START.month}/{GRADING_START.year} (tháng trước đó là thử nghiệm, không tính)</span></div>
       {periodMonths.length === 0 ? <div style={{ padding: 30, textAlign: "center", color: "#9ca3af", fontSize: 13 }}>{periodLabel} nằm trước mốc bắt đầu xếp loại (T{GRADING_START.month}/{GRADING_START.year}) — không có dữ liệu để xếp loại.</div> : rows.length === 0 ? <div style={{ padding: 30, textAlign: "center", color: "#9ca3af", fontSize: 13 }}>Chưa có tháng nào trong {periodLabel} được chốt sổ — dùng nút "📌 Chốt sổ" ở trên.</div> : (
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
@@ -106,7 +113,8 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
                 <td style={{ padding: "8px 10px" }}><span style={{ background: DEPT_COLOR[e.dept] + "22", color: DEPT_COLOR[e.dept], fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>{e.dept}</span></td>
                 {periodMonths.map(m => { const r = e.months[m]; return <td key={m} style={{ padding: "8px 10px", textAlign: "center", color: r ? (r.eligible ? (r.score >= 80 ? "#15803d" : r.score >= 50 ? "#92400e" : "#b91c1c") : "#9ca3af") : "#d1d5db", fontWeight: r?.eligible ? 700 : 400, fontSize: r?.eligible ? 13 : 11 }} title={r && !r.eligible ? `Chưa đủ điều kiện (${r.total} việc)` : ""}>{r ? (r.eligible ? r.score : "KĐK") : "—"}</td>; })}
                 <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 800, fontSize: 14, color: e.avg === null ? "#9ca3af" : e.avg >= 80 ? "#15803d" : e.avg >= 50 ? "#92400e" : "#b91c1c" }}>{e.avg ?? "—"}</td>
-                <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>{e.grade ? <span style={{ fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 10, background: e.grade.bg, color: e.grade.col }}>{e.grade.label}</span> : <span style={{ fontSize: 11, color: "#9ca3af" }}>Chưa đủ dữ liệu ({e.eligibleMonths} tháng ĐK)</span>}</td>
+                <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>{e.grade ? <span style={{ fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 10, background: e.grade.bg, color: e.grade.col }}>{e.grade.label}</span> : <span style={{ fontSize: 11, color: "#9ca3af" }}>Chưa đủ dữ liệu ({e.eligibleMonths} tháng ĐK)</span>}
+                  {e.hoursCheck && !e.hoursCheck.ok && <div title={`Giờ của việc đã hoàn thành đạt ${e.hoursCheck.pct}% định mức, điều kiện ${e.hoursCheck.minPct}%. ${e.hoursCheck.estimatedPct}% số giờ là ước tính.`} style={{ marginTop: 3, fontSize: 11, color: "#b45309" }}>⚠ Chưa đủ điều kiện Xuất sắc: giờ {e.hoursCheck.pct}% &lt; {e.hoursCheck.minPct}%{e.hoursCheck.estimatedPct > 0 ? ` (ước tính ${e.hoursCheck.estimatedPct}%)` : ""}</div>}</td>
               </tr>
             ))}</tbody>
           </table>

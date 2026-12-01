@@ -10,7 +10,7 @@ import { GradingTab, ExecTab, TaskResultReportTab, CatalogTab } from "./ExecRepo
 // Làm tròn 2 chữ số cho các cột "việc quy đổi" (trọng số 0.25/1.5/2.5…) — tránh hiển thị số lẻ float kiểu 12.379999999999
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
-export default function Reports({
+export default function Reports({ hoursInfo, kpiLeave, kpiGlobal,
   isMobile, inp,
   repTab, setRepTab,
   repMonth, setRepMonth, repYear, setRepYear,
@@ -35,7 +35,7 @@ export default function Reports({
         ))}
       </div>
 
-      {repTab === "grading" && canExec && <GradingTab key={`${GRADING_START.year}-${GRADING_START.month}-${GRADE_MINS.excellent}-${GRADE_MINS.good}-${GRADE_MINS.pass}`} isMobile={isMobile} inp={inp} monthlyScores={monthlyScores} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} />}
+      {repTab === "grading" && canExec && <GradingTab key={`${GRADING_START.year}-${GRADING_START.month}-${GRADE_MINS.excellent}-${GRADE_MINS.good}-${GRADE_MINS.pass}`} isMobile={isMobile} inp={inp} monthlyScores={monthlyScores} hoursInfo={hoursInfo} kpiLeave={kpiLeave} kpiGlobal={kpiGlobal} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} />}
       {repTab === "exec" && canExec && <ExecTab isMobile={isMobile} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} overloadThreshold={overloadThreshold} deptLeaderName={deptLeaderName} hideApprovers={hideApprovers} />}
       {repTab === "kq_nv" && canExec && <TaskResultReportTab inp={inp} computed={computed} getEmp={getEmp} currentUser={currentUser} />}
       {repTab === "catalog" && <CatalogTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} />}

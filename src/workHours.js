@@ -18,3 +18,13 @@ export function hoursSummary(tasks, catalogByCode, annualHours, leaveDays) {
   const pct = norm > 0 ? Math.round(hours / norm * 100) : null;
   return { hours: Math.round(hours * 10) / 10, norm: Math.round(norm * 10) / 10, pct, level: loadLevel(pct), estimatedPct: hours ? Math.round(est / hours * 100) : 0 };
 }
+
+// Điều kiện khối lượng của mức "Xuất sắc" trong 1 kỳ: giờ của việc ĐÃ HOÀN THÀNH so với tổng định mức các tháng được chấm.
+// Chỉ CẢNH BÁO (chạy thử), không đổi xếp loại. minPct = 0 → tắt.
+export function excellentHoursCheck(months, minPct) {
+  const hours = months.reduce((s, m) => s + m.hours, 0), norm = months.reduce((s, m) => s + m.norm, 0);
+  if (!(minPct > 0) || !(norm > 0)) return null;
+  const pct = Math.round(hours / norm * 100);
+  const estimatedPct = hours ? Math.round(months.reduce((s, m) => s + m.hours * m.estimatedPct, 0) / hours) : 0;
+  return { pct, ok: pct >= minPct, minPct, estimatedPct };
+}
