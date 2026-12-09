@@ -726,7 +726,7 @@ export default function App() {
   },[tasks,supportCasesForScoring,projectsForScoring,otherTasks,docsForLog,canSeeAll,getEmp]);
   useEffect(()=>{setPage(1);},[fStatus,fDept,fEid,fAssignedByMe,search,fSort]);
   const completedPool=useMemo(()=>(tasks||[]).filter(t=>t.completed&&!t.deleted&&!t.template_id&&t.completed_at&&t.created),[tasks]); // dữ liệu cho gợi ý hạn chót
-  const emptyTaskData=()=>{const dept=canSelfCreate?userDept:availableDepts[0];const first=(employees||[]).find(e=>e.dept===dept&&isAssignable(e));return{title:"",description:"",dept,eid:canSelfCreate?currentUser.employee_id:(first?.id||""),prio:"medium",deadline:addDays(today,7),attachments:"[]",progress:0,collab_eids:"[]",collab_note:"",depends_on:""};};
+  const emptyTaskData=()=>{const dept=canSelfCreate?userDept:(availableDepts.find(d=>(employees||[]).some(e=>e.dept===d&&isAssignable(e)))||availableDepts[0]);const first=(employees||[]).find(e=>e.dept===dept&&isAssignable(e));return{title:"",description:"",dept,eid:canSelfCreate?currentUser.employee_id:(first?.id||""),prio:"medium",deadline:addDays(today,7),attachments:"[]",progress:0,collab_eids:"[]",collab_note:"",depends_on:""};};
   // Khối lượng ĐANG MỞ của mỗi nhân viên (đếm trên toàn bộ nhiệm vụ chưa hoàn thành, không phụ thuộc bộ lọc
   // thời gian) — hiện ngay lúc giao việc để trưởng phòng biết ai đang rảnh/ai đang ngập, tránh dồn việc một người.
   const activeLoadByEid=useMemo(()=>{const map={};for(const t of (tasks||[])){if(t.deleted)continue;if(isCompletedStatus(getStatus(t)))continue;if(!t.eid)continue;if(!map[t.eid])map[t.eid]={count:0,w:0};map[t.eid].count+=1;map[t.eid].w+=(t.weight??1);}Object.values(map).forEach(v=>{v.w=Math.round(v.w*100)/100;});return map;},[tasks]);
@@ -744,7 +744,7 @@ export default function App() {
   const changeTaskDept=v=>{const f=(employees||[]).find(e=>e.dept===v&&isAssignable(e));setTaskForm(tf=>({...tf,data:{...tf.data,dept:v,eid:f?f.id:""}}));};
   const toggleCollab=empId=>{const cur=parseJSON(taskForm.data.collab_eids,[]);const next=cur.includes(empId)?cur.filter(i=>i!==empId):[...cur,empId];setTaskForm(f=>({...f,data:{...f.data,collab_eids:JSON.stringify(next)}}));};
   const toggleTemplateCollab=empId=>{const cur=parseJSON(templateForm.data.collab_eids,[]);const next=cur.includes(empId)?cur.filter(i=>i!==empId):[...cur,empId];setTemplateForm(f=>({...f,data:{...f.data,collab_eids:JSON.stringify(next)}}));};
-  const submitTask=async()=>{let{data,editId}=taskForm;if(!data.title||!data.deadline)return;
+  const submitTask=async()=>{let{data,editId}=taskForm;if(!String(data.title||"").trim()){showToast("Vui lòng nhập tiêu đề nhiệm vụ","error");return;}if(!data.deadline){showToast("Vui lòng chọn hạn chót","error");return;}
     if(!editId&&groupColOk&&!data.catalog_code&&!data.catalog_group){showToast("Chọn Sản phẩm chuẩn trong danh mục, hoặc chọn nhóm N1–N5 nếu việc chưa có trong danh mục (để tính hệ số KPI)","error");return;}
     // Cảnh báo hạn chót trong QUÁ KHỨ (dễ gõ nhầm ngày) — chỉ khi TẠO MỚI, cho phép xác nhận.
     if(!editId&&data.deadline<todayStr&&!await askConfirm(`Hạn chót ${data.deadline.split("-").reverse().join("/")} đã QUA. Vẫn tạo nhiệm vụ?`))return;
@@ -876,12 +876,12 @@ export default function App() {
 
       {/* MAIN */}
       <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
-        <div style={{background:"#fff",borderBottom:"1px solid #e5e7eb",padding:isMobile?"10px 12px":"10px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}}>
+        <div style={{background:"#fff",borderBottom:"1px solid #e5e7eb",padding:isMobile?"10px 12px":"10px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0,...(isMobile?{flexWrap:"wrap",rowGap:6}:{})}}>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
             {isMobile&&<div style={{display:"flex",alignItems:"center",gap:8}}><img src={LOGO} alt="logo" style={{width:30,height:30,objectFit:"contain",borderRadius:"50%"}}/><span style={{fontWeight:700,fontSize:13,color:"#1e1b4b"}}>DAK LAK IOC</span></div>}
             <span style={{fontWeight:600,fontSize:isMobile?14:15,color:"#111827"}}>{getViewMeta(view)?.label}</span>
           </div>
-          <div style={{display:"flex",gap:6,alignItems:"center"}}>
+          <div style={{display:"flex",gap:6,alignItems:"center",...(isMobile?{flexWrap:"wrap",justifyContent:"flex-end",marginLeft:"auto"}:{})}}>
             {isMobile&&<RoleBadge role={currentUser.role}/>}
             {/* Font size controls */}
             <button onClick={toggleDark} title={darkMode?"Chuyển sang nền sáng":"Chuyển sang nền tối"} style={{padding:"6px 10px",background:darkMode?"#374151":"#f1f5f9",border:"1px solid "+(darkMode?"#4b5563":"#e5e7eb"),borderRadius:8,cursor:"pointer",fontSize:14,display:"flex",alignItems:"center"}}>{darkMode?"☀️":"🌙"}</button>
@@ -896,7 +896,7 @@ export default function App() {
             <button onClick={()=>loadAllData(true)} disabled={refreshing} title="Làm mới dữ liệu (tự làm mới khi quay lại tab)" style={{background:"none",border:"1px solid #e5e7eb",borderRadius:8,padding:"5px 8px",cursor:refreshing?"default":"pointer",fontSize:16,opacity:refreshing?0.5:1}}>{refreshing?"⏳":"↻"}</button>
             {/* Bell notification */}
             <div style={{position:"relative"}}>
-              {leaderTodoItems.length>0&&<button onClick={()=>setShowLoginPopup(true)} title="Việc lãnh đạo cần thực hiện" style={{background:"#eef2ff",border:"1px solid #c7d2fe",borderRadius:8,padding:"5px 9px",cursor:"pointer",fontSize:12.5,fontWeight:600,color:"#4338ca",marginRight:6}}>📋 {leaderTodoItems.length} việc cần làm</button>}
+              {leaderTodoItems.length>0&&<button onClick={()=>setShowLoginPopup(true)} title="Việc lãnh đạo cần thực hiện" style={{background:"#eef2ff",border:"1px solid #c7d2fe",borderRadius:8,padding:"5px 9px",cursor:"pointer",fontSize:12.5,fontWeight:600,color:"#4338ca",marginRight:6,whiteSpace:"nowrap"}}>📋 {leaderTodoItems.length}{isMobile?"":" việc cần làm"}</button>}
               <button onClick={()=>setShowNotif(v=>!v)} style={{position:"relative",background:"none",border:"1px solid #e5e7eb",borderRadius:8,padding:"5px 8px",cursor:"pointer",fontSize:16}}>
                 🔔{totalNotif>0&&<span style={{position:"absolute",top:-4,right:-4,background:unratedTasks.length>0?"#f59e0b":"#dc2626",color:"#fff",fontSize:10,fontWeight:700,minWidth:16,height:16,borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px"}}>{totalNotif}</span>}
               </button>
@@ -918,7 +918,7 @@ export default function App() {
             {view==="tasks"&&canCreate&&<button onClick={()=>setShowRecurring(true)} style={{background:"#f1f5f9",color:"#475569",border:"1px solid #e5e7eb",borderRadius:8,padding:"5px 8px",fontSize:12,cursor:"pointer"}}>🔄</button>}
             {view==="tasks"&&canDeleteTask({dept:userDept})&&trashedTasks.length>0&&<button onClick={()=>setShowTrash(true)} style={{background:"#fef2f2",color:"#dc2626",border:"1px solid #fecaca",borderRadius:8,padding:"5px 8px",fontSize:12,cursor:"pointer"}}>🗑️ {trashedTasks.length}</button>}
             {view==="employees"&&["admin","director"].includes(currentUser?.role)&&<button onClick={()=>openCreateEmp(empDeptTab)} style={{background:"#0ea5e9",color:"#fff",border:"none",borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",fontSize:isMobile?12:13,cursor:"pointer"}}>+ NV</button>}
-            {["dashboard","tasks","calendar"].includes(view)&&(canCreate||canSelfCreate)&&<button onClick={openCreateTask} style={{background:"#4f46e5",color:"#fff",border:"none",borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",fontSize:isMobile?12:13,cursor:"pointer"}}>+ {canCreate?"Tạo việc":"Tự tạo việc"}</button>}
+            {["dashboard","tasks","calendar"].includes(view)&&(canCreate||canSelfCreate)&&<button onClick={openCreateTask} style={{background:"#4f46e5",color:"#fff",border:"none",borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",fontSize:isMobile?12:13,cursor:"pointer",whiteSpace:"nowrap"}}>+ {canCreate?"Tạo việc":"Tự tạo việc"}</button>}
             {/* Mobile: đổi MK + đăng xuất */}
             {isMobile&&(canCreate||isDelegationAdmin)&&<button onClick={openDelegationModal} style={{background:"none",border:"1px solid #e5e7eb",borderRadius:7,padding:"5px 8px",cursor:"pointer",fontSize:13}} title="Ủy quyền duyệt">🤝</button>}
             {isMobile&&<button onClick={()=>{setChangePwdForm({current:"",next:"",confirm:""});setChangePwdError("");setShowChangePwd(true);}} style={{background:"none",border:"1px solid #e5e7eb",borderRadius:7,padding:"5px 8px",cursor:"pointer",fontSize:13}} title="Đổi mật khẩu">🔑</button>}
