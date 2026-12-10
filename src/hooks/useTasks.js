@@ -231,7 +231,9 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   const updateChecklist = async (task, list) => {
     const total = list.length, doneN = list.filter(i => i.done).length;
     const up = { checklist: JSON.stringify(list) };
-    if (total > 0) up.progress = Math.round(doneN / total * 100);
+    // Thêm mục con ĐẦU TIÊN (chưa tick mục nào) không được kéo tiến độ nhập tay về 0%
+    const hadItems = parseJSON(task.checklist, []).length > 0;
+    if (total > 0 && (doneN > 0 || hadItems)) up.progress = Math.round(doneN / total * 100);
     const ok = await updateTask(task.id, up, null, { silent: true, skipGuard: true });
     if (ok) setModal(m => (m && m.id === task.id) ? { ...m, ...up } : m);
   };
