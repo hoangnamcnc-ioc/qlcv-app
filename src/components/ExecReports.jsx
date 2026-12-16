@@ -19,7 +19,7 @@ const gradeMin = g => (g.min === 90 ? GRADE_MINS.excellent : g.min === 70 ? GRAD
 const gradeOf = (score) => GRADES.find(g => score >= gradeMin(g));
 
 // ═════════ TAB "XẾP LOẠI" — sổ điểm đã chốt theo tháng + phiếu xếp loại quý/năm ═════════
-export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncManagerSnapshots, currentUser, hoursInfo, kpiLeave = {}, kpiGlobal, leftEids = [] }) {
+export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncManagerSnapshots, currentUser, hoursInfo, kpiLeave = {}, kpiGlobal, leftEids = [], empNow = {} }) {
   const now = new Date();
   const [gYear, setGYear] = useState(now.getFullYear());
   const [gPeriod, setGPeriod] = useState("year"); // "q1".."q4" | "year"
@@ -42,8 +42,9 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
       if (r.year !== gYear || !periodMonths.includes(r.month)) continue;
       if (leftEids.includes(r.eid)) continue; // người đã nghỉ việc không đưa vào phiếu xếp loại
       let e = byEid.get(r.eid);
-      if (!e) { e = { eid: r.eid, name: r.name, dept: r.dept, is_manager: false, months: {} }; byEid.set(r.eid, e); }
-      if (r.is_manager) e.is_manager = true;
+      if (!e) { const cur = empNow[r.eid]; e = { eid: r.eid, name: cur?.name || r.name, dept: cur?.dept || r.dept, is_manager: false, months: {} }; byEid.set(r.eid, e); }
+      // Phòng & chức danh lấy theo HIỆN TẠI (người chuyển phòng/đổi chức vụ hiển thị đúng)
+      if (empNow[r.eid] ? empNow[r.eid].isMgr : r.is_manager) e.is_manager = true;
       e.months[r.month] = r;
     }
     return [...byEid.values()].map(e => {
@@ -60,7 +61,7 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
       if ((a.avg === null) !== (b.avg === null)) return a.avg === null ? 1 : -1;
       return (b.avg ?? 0) - (a.avg ?? 0);
     });
-  }, [monthlyScores, gYear, periodMonths, hoursInfo, kpiLeave, kpiGlobal, leftEids]);
+  }, [monthlyScores, gYear, periodMonths, hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow]);
 
   const snapshotStatus = useMemo(() => periodMonths.map(m => ({ month: m, count: monthlyScores.filter(r => r.year === gYear && r.month === m).length })), [monthlyScores, gYear, periodMonths]);
 

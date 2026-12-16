@@ -1042,6 +1042,7 @@ export default function App() {
           {view==="reports"&&(
             <Reports
               leftEids={(employees||[]).filter(e=>e.left_at).map(e=>e.id)}
+              empNow={Object.fromEntries((employees||[]).map(e=>[e.id,{name:e.name,dept:e.dept,isMgr:MANAGER_EMP_ROLES.includes(e.role)}]))}
               isMobile={isMobile} inp={inp}
               repTab={repTab} setRepTab={setRepTab}
               repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear}
