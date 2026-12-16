@@ -1041,6 +1041,7 @@ export default function App() {
           {/* REPORTS */}
           {view==="reports"&&(
             <Reports
+              leftEids={(employees||[]).filter(e=>e.left_at).map(e=>e.id)}
               isMobile={isMobile} inp={inp}
               repTab={repTab} setRepTab={setRepTab}
               repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear}
