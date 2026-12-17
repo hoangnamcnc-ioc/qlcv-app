@@ -57,6 +57,13 @@ fi
 
 echo "== 7/7 Caddy, API, lịch chạy, tường lửa =="
 sed "s/__DOMAIN__/$DOMAIN/g" "$APP/deploy/Caddyfile.template" > /etc/caddy/Caddyfile
+# Mạng nội bộ chỉ có địa chỉ IP (không có tên miền): Let's Encrypt không cấp được → dùng chứng chỉ riêng của Caddy
+# (trình duyệt cảnh báo lần đầu, trừ khi cài chứng chỉ gốc của Caddy lên máy người dùng).
+if printf '%s' "$DOMAIN" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+  sed -i "s/^$DOMAIN {\$/$DOMAIN {\n\ttls internal/" /etc/caddy/Caddyfile
+  sed -i "1i {\n\tdefault_sni $DOMAIN\n}\n" /etc/caddy/Caddyfile
+fi
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 if [ ! -f /etc/qlcv/api.env ]; then
   sed "s/__DOMAIN__/$DOMAIN/g" "$APP/deploy/api.env.example" > /etc/qlcv/api.env
   sed -i "s|^SUPABASE_SERVICE_KEY=.*|SUPABASE_SERVICE_KEY=$SERVICE_ROLE_KEY|; s|^CRON_SECRET=.*|CRON_SECRET=$CRON_SECRET|; s|^JWT_SECRET=.*|JWT_SECRET=$JWT_SECRET|" /etc/qlcv/api.env
