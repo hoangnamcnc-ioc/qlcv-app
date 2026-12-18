@@ -60,4 +60,6 @@ notify pgrst, 'reload schema';
 sql = "\n".join(out)
 os.makedirs("deploy/db", exist_ok=True)
 open("deploy/db/schema.sql", "w", encoding="utf-8", newline="\n").write(sql)
+# Danh sách file đã gộp vào schema.sql — nangcap.sh dùng làm mốc để chỉ chạy các file SQL MỚI hơn
+open("deploy/db/baseline.txt", "w", encoding="utf-8", newline="\n").write("\n".join(os.path.basename(f) for f in files if re.match(r"(\d+)", os.path.basename(f)).group(1) not in skip) + "\n")
 print(len(sql.split("\n")), "dòng;", len(files), "file đánh số")
