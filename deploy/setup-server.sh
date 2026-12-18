@@ -16,7 +16,7 @@ STACK=/opt/qlcv/stack
 echo "== 1/7 Gói hệ thống =="
 export DEBIAN_FRONTEND=noninteractive
 # Mạng cơ quan không có IPv6 và hay đứt giữa chừng: ép IPv4, tự thử lại khi tải lỗi
-printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/99qlcv-network
+printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "5";\nDPkg::Lock::Timeout "900";\n' > /etc/apt/apt.conf.d/99qlcv-network
 apt-get update -y
 apt-get install -y ca-certificates curl git gnupg ufw fail2ban unattended-upgrades postgresql-client rsync cron apt-transport-https
 timedatectl set-timezone Asia/Ho_Chi_Minh || true
