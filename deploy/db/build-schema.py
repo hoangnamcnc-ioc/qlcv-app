@@ -8,6 +8,9 @@ def idem(sql):
     # create table X ( -> create table if not exists public.X (
     sql = re.sub(r"(?im)^(\s*)create\s+table\s+(?!if\s+not\s+exists)(?:public\.)?(\w+)", r"\1create table if not exists public.\2", sql)
     sql = re.sub(r"(?im)^(\s*)create\s+table\s+if\s+not\s+exists\s+(?!public\.)(\w+)", r"\1create table if not exists public.\2", sql)
+    # Realtime chỉ có trên Supabase: máy chủ tự dựng không có publication này -> bỏ qua thay vì báo lỗi dừng cả bộ cài
+    sql = re.sub(r"(?im)^alter\s+publication\s+supabase_realtime\s+add\s+table\s+([\w.]+)\s*;",
+                 r"do $$ begin if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then alter publication supabase_realtime add table \1; end if; end $$;", sql)
     return sql
 
 out = []

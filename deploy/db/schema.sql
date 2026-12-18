@@ -623,7 +623,7 @@ grant select, insert, update, delete on public.chat_channels to anon, authentica
 grant select, insert, update, delete on public.chat_messages to anon, authenticated;
 
 -- Bật Realtime cho bảng tin nhắn để chat cập nhật trực tiếp không cần tải lại trang
-alter publication supabase_realtime add table public.chat_messages;
+do $$ begin if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then alter publication supabase_realtime add table public.chat_messages; end if; end $$;
 
 -- Tạo sẵn kênh "Chung" cho toàn cơ quan
 insert into public.chat_channels (id, name, is_general, members, created_by, created_at)
