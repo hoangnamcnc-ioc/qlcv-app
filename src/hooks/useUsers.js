@@ -47,8 +47,8 @@ export default function useUsers({ users, setUsers, showToast, setSaving, curren
     showToast("Đã lưu tài khoản");
   };
   // Tạo tài khoản kèm theo nhân viên mới. Mật khẩu mặc định → app bắt đổi ở lần đăng nhập đầu.
-  const createAccountFor = async emp => {
-    const username = makeUsername(emp.name, (users || []).map(u => u.username));
+  const createAccountFor = async (emp, custom) => {
+    const username = (custom || "").trim() || makeUsername(emp.name, (users || []).map(u => u.username));
     const { error } = await callAdmin("admin_upsert_user", {
       p_id: null, p_username: username, p_password: "abc123", p_full_name: emp.name,
       p_role: accountRoleFor(emp.role, emp.dept), p_employee_id: emp.id,
