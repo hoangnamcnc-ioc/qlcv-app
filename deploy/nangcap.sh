@@ -4,6 +4,7 @@
 # Tùy chọn:  --khong-sao-luu  (bỏ qua bước 1)   --chi-xem  (chỉ liệt kê file SQL sẽ chạy, không làm gì)
 set -euo pipefail
 APP=/opt/qlcv/app; DB=qlcv-db
+cd "$APP"   # chạy được từ mọi thư mục (tài khoản qlcv không vào được thư mục riêng của người gọi sudo)
 BACKUP=1; DRY=0
 for a in "$@"; do case "$a" in --khong-sao-luu) BACKUP=0;; --chi-xem) DRY=1;; esac; done
 [ "$(id -u)" = 0 ] || { echo "Cần chạy bằng root: sudo bash $0"; exit 1; }
