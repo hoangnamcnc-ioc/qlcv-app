@@ -9,7 +9,6 @@ export const GUIDE_SECTIONS = [
         rows: [
           ["Quản trị viên (admin)", "Toàn quyền: mọi phòng ban, tài khoản, bảo mật"],
           ["Ban Giám đốc (director)", "Xem/duyệt toàn bộ đơn vị, không giới hạn phòng ban"],
-          ["TP. HCTH (manager_hcth)", "Như Trưởng phòng, chỉ trong phòng mình (HCTH)"],
           ["Trưởng phòng (manager)", "Giao việc, duyệt hoàn thành, đánh giá trong phòng mình"],
           ["Phó trưởng phòng (deputy_manager)", "Tương tự Trưởng phòng, trong phòng mình"],
           ["Nhân viên (staff)", "Xem việc được giao, tự tạo việc cá nhân, cập nhật tiến độ, yêu cầu duyệt hoàn thành"],

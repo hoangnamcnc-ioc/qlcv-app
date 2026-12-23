@@ -13,9 +13,9 @@ export const makeUsername = (fullName, taken = []) => {
 };
 
 // Chức vụ nhân viên → vai trò tài khoản. Không bao giờ tự cấp quyền "admin".
-export const accountRoleFor = (empRole, dept) => {
+export const accountRoleFor = empRole => {
   if (empRole === "Giám đốc" || empRole === "Phó Giám đốc") return "director";
-  if (empRole === "Trưởng phòng") return dept === "HCTH" ? "manager_hcth" : "manager";
+  if (empRole === "Trưởng phòng") return "manager";
   if (empRole === "Phó trưởng phòng") return "deputy_manager";
   return "staff";
 };

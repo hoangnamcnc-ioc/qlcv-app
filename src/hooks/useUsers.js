@@ -57,6 +57,22 @@ export default function useUsers({ users, setUsers, showToast, setSaving, curren
     await refreshUsers();
     await askAlert(`Đã tạo tài khoản cho ${emp.name}\n\nTên đăng nhập: ${username}\nMật khẩu mặc định: abc123 (bắt buộc đổi khi đăng nhập lần đầu)`);
   };
+  // Tạo một lượt cho nhân viên cũ chưa có tài khoản; dừng ngay khi gặp lỗi (sai mật khẩu, trùng tên…).
+  const createAccountsBulk = async rows => {
+    setSaving(true);
+    let done = 0, failed = "";
+    for (const { emp, username } of rows) {
+      const { error } = await callAdmin("admin_upsert_user", {
+        p_id: `u${Date.now()}_${done}`, p_username: username, p_password: "abc123", p_full_name: emp.name,
+        p_role: accountRoleFor(emp.role, emp.dept), p_employee_id: emp.id,
+      });
+      if (error) { failed = `${emp.name}: ${error.message || "lỗi"}`; break; }
+      done++;
+    }
+    await refreshUsers();
+    setSaving(false);
+    await askAlert(`Đã tạo ${done}/${rows.length} tài khoản.` + (failed ? `\n\nDừng tại ${failed}` : "\n\nMật khẩu mặc định: abc123 (bắt buộc đổi khi đăng nhập lần đầu)."));
+  };
   const deleteUser = async id => {
     if (!await askConfirm("Xóa tài khoản này?")) return;
     const { error } = await callAdmin("admin_delete_user", { p_id: id });
@@ -71,5 +87,5 @@ export default function useUsers({ users, setUsers, showToast, setSaving, curren
     showToast(`Đã đặt lại mật khẩu của ${u.full_name} → abc123`);
   };
 
-  return { userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd, createAccountFor };
+  return { userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd, createAccountFor, createAccountsBulk };
 }

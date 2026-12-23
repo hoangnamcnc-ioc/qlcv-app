@@ -44,7 +44,7 @@ export const wasActiveIn = (e, y, m1) => !!e && (!e.left_at || e.left_at >= `${y
 export const isAssignable = e => !!e && !e.no_kpi && !EXEC_ROLES.includes(e.role) && isActive(e);
 export const VI_MONTHS = ["Tháng 1","Tháng 2","Tháng 3","Tháng 4","Tháng 5","Tháng 6","Tháng 7","Tháng 8","Tháng 9","Tháng 10","Tháng 11","Tháng 12"];
 export const VI_DAYS = ["CN","T2","T3","T4","T5","T6","T7"];
-export const ROLE_LABELS = {admin:"Quản trị viên",director:"Ban Giám đốc",manager_hcth:"TP. HCTH",manager:"Trưởng phòng",deputy_manager:"Phó trưởng phòng",staff:"Nhân viên"};
+export const ROLE_LABELS = {admin:"Quản trị viên",director:"Ban Giám đốc",manager_hcth:"Trưởng phòng",manager:"Trưởng phòng",deputy_manager:"Phó trưởng phòng",staff:"Nhân viên"};
 export const ROLE_COLORS = {admin:["#4338ca","#e0e7ff"],director:["#7c3aed","#f3e8ff"],manager_hcth:["#0369a1","#e0f2fe"],manager:["#15803d","#dcfce7"],deputy_manager:["#0f766e","#ccfbf1"],staff:["#92400e","#fef9c3"]};
 // TP.HCTH (manager_hcth) đối xử như Trưởng phòng thường (chỉ trong phòng mình) — KHÔNG có quyền xem toàn đơn vị.
 export const FULL_ACCESS = ["admin","director"];

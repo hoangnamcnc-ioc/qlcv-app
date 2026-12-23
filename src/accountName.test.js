@@ -11,7 +11,7 @@ test("tên đăng nhập: tên + chữ đầu họ đệm, không dấu, tránh 
 
 test("vai trò tài khoản theo chức vụ, không tự cấp admin", () => {
   assert.equal(accountRoleFor("Phó Giám đốc", "BGĐ"), "director");
-  assert.equal(accountRoleFor("Trưởng phòng", "HCTH"), "manager_hcth");
+  assert.equal(accountRoleFor("Trưởng phòng", "HCTH"), "manager");
   assert.equal(accountRoleFor("Trưởng phòng", "HTNTS"), "manager");
   assert.equal(accountRoleFor("Bảo vệ", "HCTH"), "staff");
 });
