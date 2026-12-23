@@ -35,6 +35,7 @@ fi
 echo "== 5/7 Người dùng, thư mục, khóa & mật khẩu =="
 id qlcv >/dev/null 2>&1 || useradd -r -m -d /opt/qlcv -s /bin/bash qlcv
 mkdir -p /etc/qlcv /var/log/qlcv /srv/qlcv/dist /var/backups/qlcv /var/lib/qlcv/storage "$STACK" /opt/qlcv/pgdata
+chown qlcv:qlcv /opt/qlcv
 chown -R qlcv:qlcv /var/log/qlcv /srv/qlcv /var/backups/qlcv /var/lib/qlcv "$APP"
 if [ ! -f /root/keys.env ]; then node "$APP/deploy/gen-keys.mjs" > /root/keys.env; chmod 600 /root/keys.env; echo "Đã tạo /root/keys.env — HÃY SAO LƯU Ở NƠI AN TOÀN"; else echo "Dùng lại /root/keys.env có sẵn"; fi
 set -a; . /root/keys.env; set +a
