@@ -31,9 +31,24 @@ export function aggregateCommon(rows, eid, year, round) {
   return { items, secs, total: totals.length ? mean(totals) : null, months: src.length };
 }
 
-// Điểm chính thức (lượt cao nhất đã có mỗi tháng), trung bình trong năm
-export function officialCommon(rows, eid, year) {
-  const t = (rows || []).filter(r => r.eid === eid && r.year === year).map(r => commonFinal({ self: parse(r.self), dept: parse(r.dept), center: parse(r.center) })).filter(Boolean).map(c => c.total);
+// 1 dòng sổ điểm đã chốt (monthly_scores) → số liệu tháng cho phiếu; null nếu không dùng được (thiếu chi tiết điểm)
+export function monthFromSnapshot(r) {
+  const breakdown = parse(r?.breakdown);
+  if (!breakdown || breakdown.qty == null) return null;
+  const onTime = Number(r.on_time) || 0, completedLate = Number(r.completed_late) || 0, over = Number(r.over) || 0;
+  return { month1: r.month, resolved: Math.round((onTime + completedLate + over) * 100) / 100, done: Number(r.done) || 0, onTime, completedLate, over, breakdown };
+}
+
+// Điểm chính thức (lượt cao nhất đã chấm đủ mỗi tháng), trung bình trong năm. Tháng đã chốt sổ (locked) dùng điểm trong sổ.
+export function officialCommon(rows, eid, year, locked = []) {
+  const byMonth = new Map();
+  for (const r of rows || []) {
+    if (r.eid !== eid || r.year !== year) continue;
+    const c = commonFinal({ self: parse(r.self), dept: parse(r.dept), center: parse(r.center) });
+    if (c) byMonth.set(r.month, c.total);
+  }
+  for (const m of locked) if (m.breakdown?.common != null) byMonth.set(m.month1, m.breakdown.common);
+  const t = [...byMonth.values()];
   return t.length ? mean(t) : null;
 }
 
@@ -118,7 +133,7 @@ export function buildPhieuBody(data) {
     ? `Tổng điểm: ${f1(cTotal ?? 0)} điểm (tiêu chí chung) + ${f2(task.total)} điểm (kết quả thực hiện nhiệm vụ) = <b>${f2(grand)} điểm</b>.${cTotal == null ? " (Chưa có điểm tiêu chí chung.)" : ""}`
     : "Tổng điểm: chưa đủ dữ liệu.";
   const offLine = common.official != null && selfOK && Math.abs(common.official - common.self.total) > 0.05
-    ? `<p style="font-size:12pt"><i>Điểm tiêu chí chung do lãnh đạo chấm (chính thức): ${f1(common.official)}/30.</i></p>` : "";
+    ? `<p style="font-size:12pt"><i>Điểm tiêu chí chung do lãnh đạo chấm (chính thức): ${f1(common.official)}/30.${grand != null ? ` Tổng điểm theo điểm chính thức: ${f2(common.official + task.total)}.` : ""}</i></p>` : "";
   return `<div class="page">${head}
 <p class="c b" style="font-size:14pt;margin-top:10px">PHIẾU XẾP LOẠI CHẤT LƯỢNG VIÊN CHỨC<br>Năm ${year}</p>
 <p style="font-size:14pt"><b>Họ và tên:</b> ${esc(name)}</p>

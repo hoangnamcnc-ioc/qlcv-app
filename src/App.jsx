@@ -38,6 +38,7 @@ const WorkloadPage = lazy(()=>import("./components/WorkloadPage"));
 import TaskModal from "./components/TaskModal";
 import { ViDate } from "./components/ViDate";
 import { askConfirm, askPrompt, askAlert } from "./dialog";
+import { snapshotGaps } from "./snapshotGaps";
 const ActivityLog = lazy(()=>import("./components/ActivityLog"));
 const AssistantChat = lazy(()=>import("./components/AssistantChat"));
 const ChatLearningAdmin = lazy(()=>import("./ChatLearningAdmin"));
@@ -301,7 +302,7 @@ export default function App() {
   // Nhiệm vụ ngân sách/Hỗ trợ ND ghi qua trang riêng (Investment/SupportCases) không tự cập nhật state điểm hiệu suất
   // ở đây — gọi hàm này sau khi lưu/xóa để Báo cáo phản ánh ngay, không cần tải lại trang.
   const refreshScoringData=async()=>{
-    const[{data:pjd},{data:scd}]=await Promise.all([supabase.from("projects").select("id,name,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false)]);
+    const[{data:pjd},{data:scd}]=await Promise.all([supabase.from("projects").select("id,name,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,locked"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false)]);
     setProjectsForScoring(pjd||[]);setSupportCasesForScoring(scd||[]);
   };
 
@@ -363,7 +364,7 @@ export default function App() {
       // nếu không phân trang thì các việc cũ bị bỏ sót âm thầm → báo cáo/xếp hạng sai. Sắp thêm theo id để thứ tự ổn định.
       const fetchAll=async(tbl,sel,ordCol,asc=false)=>{let out=[],off=0;for(;;){const{data,error}=await supabase.from(tbl).select(sel).order(ordCol,{ascending:asc}).order("id").range(off,off+999);if(error)return{data:null,error};out=out.concat(data||[]);if(!data||data.length<1000)break;off+=1000;}return{data:out,error:null};};
       const tasksQ=fetchAll("tasks","*","created");
-      const[{data:td},{data:ud},{data:rtd},{data:otd},{data:pjd},{data:scd},{data:cmd},{data:dgd},{data:msd}]=await Promise.all([tasksQ,supabase.from("users").select("id,username,full_name,role,employee_id"),supabase.from("recurring_templates").select("*").order("title"),supabase.from("other_tasks").select("*").order("created",{ascending:false}),supabase.from("projects").select("id,name,dept,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,deadline,ext_proposed,ext_reason,ext_requested_by,ext_requested_at"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false),fetchAll("comments","task_id,user_name,created_at","created_at"),supabase.from("approval_delegations").select("*").order("start_date",{ascending:false}),supabase.from("monthly_scores").select("*")]);
+      const[{data:td},{data:ud},{data:rtd},{data:otd},{data:pjd},{data:scd},{data:cmd},{data:dgd},{data:msd}]=await Promise.all([tasksQ,supabase.from("users").select("id,username,full_name,role,employee_id"),supabase.from("recurring_templates").select("*").order("title"),supabase.from("other_tasks").select("*").order("created",{ascending:false}),supabase.from("projects").select("id,name,dept,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,locked,deadline,ext_proposed,ext_reason,ext_requested_by,ext_requested_at"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false),fetchAll("comments","task_id,user_name,created_at","created_at"),supabase.from("approval_delegations").select("*").order("start_date",{ascending:false}),supabase.from("monthly_scores").select("*")]);
       // Cài mới: bảng nhân viên trống thì để TRỐNG (trước đây tự thêm 40 nhân viên mẫu làm lẫn dữ liệu thật)
       setEmployees(ed||[]);
       setTasks(td||[]);setUsers(ud||[]);setRecurringTemplates(rtd||[]);setOtherTasks(otd||[]);setProjectsForScoring(pjd||[]);setSupportCasesForScoring(scd||[]);setAllComments(cmd||[]);setDelegations(dgd||[]);setMonthlyScores(msd||[]);
@@ -545,6 +546,14 @@ export default function App() {
       return {id:`ms${y}_${mJs+1}_${emp.id}`,year:y,month:mJs+1,eid:emp.id,name:emp.name,dept:emp.dept,score:m.eligible?m.perfScore:null,eligible:m.eligible,total:m.total,done:m.done,on_time:m.onTime,completed_late:m.completedLate,over:m.over,is_manager:false,breakdown:m.breakdown?JSON.stringify(m.breakdown):null,snapshot_at:nowStr(),snapshot_by:currentUser.full_name};
     }).filter(Boolean);
     if(rows.length===0){if(!opts.silent)showToast("Tháng này không có dữ liệu để chốt","error");return false;}
+    // Chưa đủ dữ liệu: tự động thì KHÔNG chốt (tránh đóng băng điểm tạm tính), chốt tay thì hỏi lại.
+    const gaps=snapshotGaps(rows,kpiCommon,computedGlobal,y,mJs+1);
+    if(!gaps.ready){
+      if(opts.silent)return false;
+      const names=a=>a.slice(0,5).join(", ")+(a.length>5?`… (${a.length} người)`:"");
+      const lines=[gaps.noCommon.length&&`• Chưa có điểm tiêu chí chung (sẽ chốt điểm TẠM TÍNH): ${names(gaps.noCommon)}`,gaps.notCenter.length&&`• Lãnh đạo Trung tâm chưa chấm đủ: ${names(gaps.notCenter)}`,gaps.pending&&`• ${gaps.pending} việc đang chờ duyệt, sẽ không được tính điểm`].filter(Boolean);
+      if(!await askConfirm(`Tháng ${mJs+1}/${y} chưa đủ dữ liệu để chốt:\n${lines.join("\n")}\n\nVẫn chốt sổ?`))return false;
+    }
     const{error:delErr}=await supabase.from("monthly_scores").delete().eq("year",y).eq("month",mJs+1);
     if(delErr){if(!opts.silent)showToast("Lỗi: "+(delErr.message||""),"error");return false;}
     const{error}=await supabase.from("monthly_scores").insert(rows);
@@ -798,6 +807,7 @@ export default function App() {
     saveLeaveDays:saveLeaveDays,
     calcMonthPerf:calcMonthPerf,
     managerPerf:managerPerf,
+    monthlyScores:monthlyScores,
     initialTab:personnelTab,
     kpiCommon:kpiCommon,
     saveKpiCommon:saveKpiCommon,

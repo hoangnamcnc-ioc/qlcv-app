@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { GRADE_MINS, inGradingScope, deptLabel, wasActiveIn } from "../constants";
-import { aggregateCommon, officialCommon, buildTaskSections, buildLeaderTask, isLeaderRole, LEADER_SECTIONS, TASK_SECTIONS, autoNotes, buildPhieuBody, wrapHtml } from "../phieuXepLoai";
+import { aggregateCommon, officialCommon, buildTaskSections, buildLeaderTask, isLeaderRole, LEADER_SECTIONS, TASK_SECTIONS, autoNotes, monthFromSnapshot, buildPhieuBody, wrapHtml } from "../phieuXepLoai";
 import { parseJSON } from "../helpers";
 
 const FULL = ["admin", "director"], LEADS = ["manager", "deputy_manager", "manager_hcth"];
@@ -37,7 +37,7 @@ function LeaderForm({ emp, year, value, onSave, canEdit }) {
 }
 
 // Tab "Phiếu xếp loại": dựng Phiếu xếp loại chất lượng viên chức (mẫu của đơn vị) từ dữ liệu QLCV; tải .doc để chỉnh/ký, hoặc in/PDF.
-export default function PhieuXepLoai({ employees, currentUser, kpiCommon, saveKpiCommon, calcMonthPerf, managerPerf, card, inp }) {
+export default function PhieuXepLoai({ employees, currentUser, kpiCommon, saveKpiCommon, calcMonthPerf, managerPerf, monthlyScores = [], card, inp }) {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [scope, setScope] = useState("one"); // one | dept | all
@@ -52,9 +52,11 @@ export default function PhieuXepLoai({ employees, currentUser, kpiCommon, saveKp
   // Dữ liệu NHẬP TAY của phiếu lãnh đạo (mục IV–VI, và I–III khi không có số liệu tự tính): lưu ở kpi_common, tháng 0 = cả năm
   const leadRec = emp => parseJSON((kpiCommon || []).find(r => r.eid === emp.id && r.year === year && r.month === 0)?.self, null)?.lead || {};
   const dataFor = emp => {
-    const perMonth = [];
+    const perMonth = [], locked = []; // tháng đã chốt sổ: lấy đúng số trong sổ để khớp bảng Xếp loại
     for (let m0 = 0; m0 < 12; m0++) {
       if (!inGradingScope(year, m0 + 1) || (year === now.getFullYear() && m0 > now.getMonth()) || year > now.getFullYear()) continue;
+      const snap = monthFromSnapshot(monthlyScores.find(r => r.eid === emp.id && r.year === year && r.month === m0 + 1));
+      if (snap) { locked.push(snap); if (snap.resolved > 0) perMonth.push(snap); continue; }
       const mgr = MGR_EMP.includes(emp.role);
       const p = mgr ? managerPerf(emp.id, year, m0) : calcMonthPerf(emp.id, year, m0);
       const resolved = mgr ? p.resolvedW : p.resolved;
@@ -63,11 +65,11 @@ export default function PhieuXepLoai({ employees, currentUser, kpiCommon, saveKp
     }
     return {
       year, name: emp.name, role: emp.role, dept: deptLabel(emp.dept), mins: GRADE_MINS,
-      common: { self: aggregateCommon(kpiCommon, emp.id, year, "self"), official: officialCommon(kpiCommon, emp.id, year) },
+      common: { self: aggregateCommon(kpiCommon, emp.id, year, "self"), official: officialCommon(kpiCommon, emp.id, year, locked) },
       task: isLeaderRole(emp.role) ? buildLeaderTask(perMonth, leadRec(emp)) : (perMonth.length ? buildTaskSections(perMonth, 70) : null), notes: autoNotes(perMonth),
     };
   };
-  const html = useMemo(() => wrapHtml(targets.map(e => buildPhieuBody(dataFor(e))), `Phieu xep loai ${year}`), [targets, year, kpiCommon]); // eslint-disable-line react-hooks/exhaustive-deps
+  const html = useMemo(() => wrapHtml(targets.map(e => buildPhieuBody(dataFor(e))), `Phieu xep loai ${year}`), [targets, year, kpiCommon, monthlyScores]); // eslint-disable-line react-hooks/exhaustive-deps
   const fname = scope === "one" ? `Phieu_xep_loai_${slug(targets[0]?.name)}_${year}` : `Phieu_xep_loai_${scope === "dept" ? slug(deptLabel(targets[0]?.dept)) : "toan_don_vi"}_${year}`;
   const download = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿", html], { type: "application/msword" })); a.download = fname + ".doc"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
   const print = () => { const w = window.open("", "_blank"); if (!w) return; w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 400); };
@@ -76,7 +78,7 @@ export default function PhieuXepLoai({ employees, currentUser, kpiCommon, saveKp
     <div style={{ ...card, padding: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>📄 Phiếu xếp loại chất lượng viên chức</div>
       <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 10 }}>
-        Tự dựng theo mẫu của đơn vị từ dữ liệu trong phần mềm: tiêu chí chung (điểm đã chấm), kết quả nhiệm vụ (số lượng/chất lượng/tiến độ từng tháng), ưu điểm – hạn chế – hướng khắc phục gợi ý từ số liệu. Tải file Word để chỉnh sửa, ký tên.
+        Tự dựng theo mẫu của đơn vị từ dữ liệu trong phần mềm: tiêu chí chung (điểm đã chấm), kết quả nhiệm vụ (số lượng/chất lượng/tiến độ từng tháng), ưu điểm – hạn chế – hướng khắc phục gợi ý từ số liệu. Tháng đã chốt sổ lấy theo số trong sổ; tháng chưa chốt lấy số hiện tại. Tải file Word để chỉnh sửa, ký tên.
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
         <label style={{ fontSize: 12.5 }}>Năm: <select value={year} onChange={e => setYear(Number(e.target.value))} style={{ ...inp, width: 90, display: "inline-block" }}>{[2026, 2027, 2028].map(y => <option key={y}>{y}</option>)}</select></label>

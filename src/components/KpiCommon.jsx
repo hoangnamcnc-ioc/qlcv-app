@@ -1,5 +1,5 @@
 import { useState, useMemo, Fragment } from "react";
-import { COMMON_SECTIONS, COMMON_ROUNDS, roundTotal, sectionScore, commonFinal } from "../kpiFramework";
+import { COMMON_SECTIONS, COMMON_ROUNDS, roundTotal, roundComplete, sectionScore, commonFinal } from "../kpiFramework";
 import { parseJSON } from "../helpers";
 import { wasActiveIn, deptLabel } from "../constants";
 import { ViMonth } from "./ViDate";
@@ -8,7 +8,7 @@ const curMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMon
 const FULL = ["admin", "director"], LEADS = ["manager", "deputy_manager", "manager_hcth"];
 
 // Chấm TIÊU CHÍ CHUNG (30 điểm) theo tháng, từng tiêu chí con như Phiếu xếp loại: 3 lượt — cá nhân tự chấm → lãnh đạo phòng → lãnh đạo Trung tâm.
-// Điểm chính thức = lượt cao nhất đã có. Quyền: ai cũng tự chấm mình; Trưởng/Phó phòng chấm người cùng phòng; Admin/Giám đốc chấm mọi lượt.
+// Điểm chính thức = lượt cao nhất đã chấm đủ. Quyền: ai cũng tự chấm mình; Trưởng/Phó phòng chấm người cùng phòng; Admin/Giám đốc chấm mọi lượt.
 export default function KpiCommon({ employees, currentUser, kpiCommon, saveKpiCommon, card }) {
   const [ym, setYm] = useState(curMonth());
   const [sel, setSel] = useState("");
@@ -39,7 +39,7 @@ export default function KpiCommon({ employees, currentUser, kpiCommon, saveKpiCo
     <div style={{ ...card, padding: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>📝 Chấm tiêu chí chung (tối đa 30 điểm)</div>
       <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 10 }}>
-        Chấm từng tiêu chí như trong <b>Phiếu xếp loại chất lượng viên chức</b>. Điểm chính thức lấy theo lượt cao nhất đã có (Trung tâm &gt; Phòng &gt; Cá nhân). Chưa có điểm này thì KPI chỉ là điểm tạm tính từ phần nhiệm vụ.
+        Chấm từng tiêu chí như trong <b>Phiếu xếp loại chất lượng viên chức</b>. Điểm chính thức lấy theo lượt cao nhất đã chấm <b>đủ mọi tiêu chí</b> (Trung tâm &gt; Phòng &gt; Cá nhân); lượt chấm dở chưa được tính. Chưa có điểm này thì KPI chỉ là điểm tạm tính từ phần nhiệm vụ.
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
         <label style={{ fontSize: 12.5 }}>Tháng: <ViMonth value={ym} onChange={e => { if (e.target.value) { setYm(e.target.value); setDraft({}); } }} style={{ padding: "5px 8px", border: "1px solid #d1d5db", borderRadius: 6 }} /></label>
@@ -79,6 +79,7 @@ export default function KpiCommon({ employees, currentUser, kpiCommon, saveKpiCo
                 {COMMON_ROUNDS.map(([r]) => (
                   <td key={r} style={{ padding: "7px 8px", color: "#4338ca" }}>
                     {roundTotal(cur(r)) ?? "–"}
+                    {roundTotal(cur(r)) != null && !roundComplete(cur(r)) && <span title="Còn tiêu chí chưa nhập — lượt này chưa được tính vào điểm chính thức" style={{ marginLeft: 6, fontSize: 11, fontWeight: 600, color: "#b45309" }}>⚠ chưa đủ</span>}
                     {canRound(r) && draft[r] && <button onClick={() => save(r)} style={{ marginLeft: 6, padding: "2px 8px", border: "none", borderRadius: 6, background: "#4f46e5", color: "#fff", fontSize: 11.5, cursor: "pointer" }}>Lưu</button>}
                   </td>
                 ))}

@@ -1,10 +1,10 @@
 // VIỆC LÃNH ĐẠO CẦN THỰC HIỆN — danh sách nhắc khi Trưởng/Phó phòng, Ban Giám đốc, Admin đăng nhập. Hàm thuần, có test.
-import { roundTotal } from "./kpiFramework.js";
+import { roundComplete } from "./kpiFramework.js";
 
 export const LEADER_ROLES_USER = ["admin", "director", "manager", "deputy_manager", "manager_hcth"];
 export const isLeaderUser = role => LEADER_ROLES_USER.includes(role);
 const parse = v => { if (!v) return null; if (typeof v === "object") return v; try { return JSON.parse(v); } catch { return null; } };
-const hasRound = (rows, eid, y, m, round) => (rows || []).some(r => r.eid === eid && r.year === y && r.month === m && roundTotal(parse(r[round])) != null);
+const hasRound = (rows, eid, y, m, round) => (rows || []).some(r => r.eid === eid && r.year === y && r.month === m && roundComplete(parse(r[round])));
 const wasActiveIn = (e, y, m1) => !e.left_at || e.left_at >= `${y}-${String(m1).padStart(2, "0")}-01`;
 
 // p = { role, me (nhân viên của người đăng nhập), employees, kpiCommon, monthlyScores, now: Date,

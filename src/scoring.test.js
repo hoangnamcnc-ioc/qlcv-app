@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { staffScore, managerScore, sumW } from "./scoring.js";
 import { KPI_DEFAULT } from "./kpiConfig.js";
-import { frameworkScore, roundTotal, commonFinal, difficultyCoef, gradeFor } from "./kpiFramework.js";
+import { getStatus } from "./helpers.js";
+import { frameworkScore, roundTotal, commonFinal, COMMON_SECTIONS, difficultyCoef, gradeFor } from "./kpiFramework.js";
 
 const mk = (n, status, extra = {}) => Array.from({ length: n }, () => ({ status, weight: 1, ...extra }));
 const pure = { ...KPI_DEFAULT, ratingWeight: 0 }; // đúng khung: chất lượng chỉ theo số lần làm lại
@@ -91,4 +92,27 @@ test("trọng số mức nghiệm thu: Xuất sắc 100% · Tốt 75% · TB 50% 
   assert.equal(q(""), 92.5);
   // kết hợp với làm lại: (0,7 × 75%) + (0,3 × 100%) = 82,5%
   assert.equal(frameworkScore([{ status: "completed", weight: 1, rating: "xuat_sac", rework: 1 }], cfg, null).breakdown.quality, 82.5);
+});
+
+test("việc chờ duyệt / chưa đến hạn không làm giảm điểm và không tính vào điều kiện đủ số việc", () => {
+  const base = staffScore(mk(5, "completed"));
+  for (const st of ["pending_approval", "on_time", "nearly_due"]) {
+    const s = staffScore([...mk(5, "completed"), ...mk(5, st)]);
+    assert.equal(s.perfScore, base.perfScore); assert.equal(s.resolved, base.resolved);
+    assert.equal(staffScore([...mk(4, "completed"), ...mk(5, st)]).eligible, false);
+  }
+  assert.equal(staffScore(mk(5, "pending_approval")).perfScore, 0);
+});
+test("lượt chấm dở không ghi đè lượt cấp dưới đã đủ", () => {
+  const dept = { a: 9, b: 9, c: 9 };
+  assert.deepEqual(commonFinal({ dept, center: { items: { "I.1": 1 }, a: 1, b: null, c: null } }), { total: 27, from: "dept" });
+  assert.equal(commonFinal({ self: { a: 9 } }), null);
+  const items = Object.fromEntries(COMMON_SECTIONS.flatMap(s => s.items.map(i => [i.id, 0])));
+  assert.deepEqual(commonFinal({ dept, center: { items } }), { total: 0, from: "center" }); // chấm đủ, toàn 0 điểm vẫn là chính thức
+});
+test("đã gia hạn: xong trong hạn mới thì không bị tính trễ dù từng khai nguyên nhân trễ", () => {
+  const t = { completed: true, deadline: "2026-12-20", late_reason: "khac", requested_at: "09:00 18/12/2026", completed_at: "2026-12-19T02:00:00Z" };
+  assert.equal(getStatus(t), "completed");
+  assert.equal(getStatus({ ...t, deadline: "2026-12-10" }), "completed_late");
+  assert.equal(getStatus({ completed: true, deadline: "2026-12-20", late_reason: "khac" }), "completed_late"); // không có mốc ngày
 });

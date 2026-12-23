@@ -21,9 +21,11 @@ test("Trưởng phòng: đếm việc chờ duyệt, quá hạn và nhân viên 
   assert.equal(k.center, undefined); assert.equal(k.seal, undefined);
 });
 test("đã chấm đủ thì không còn nhắc; chốt sổ & đề xuất chỉ cho Giám đốc/Admin", () => {
-  const rows = ["e1", "e2", "e3"].map(eid => ({ eid, year: 2026, month: 10, self: JSON.stringify({ a: 5 }), dept: JSON.stringify({ a: 5 }) }));
+  const rows = ["e1", "e2", "e3"].map(eid => ({ eid, year: 2026, month: 10, self: JSON.stringify({ a: 5, b: 5, c: 5 }), dept: JSON.stringify({ a: 5, b: 5, c: 5 }) }));
   const t = leaderTodos({ ...base, role: "manager", kpiCommon: rows });
   assert.ok(!t.some(x => x.key === "dept" || x.key === "self"));
+  const partial = rows.map(r => ({ ...r, dept: JSON.stringify({ a: 5 }) })); // chấm dở → vẫn nhắc
+  assert.ok(leaderTodos({ ...base, role: "manager", kpiCommon: partial }).some(x => x.key === "dept"));
   const d = leaderTodos({ ...base, role: "director", proposals: 2 });
   const k = Object.fromEntries(d.map(x => [x.key, x.count]));
   assert.equal(k.seal, 1); assert.equal(k.proposals, 2); assert.ok(k.center >= 3);

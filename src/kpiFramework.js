@@ -32,16 +32,24 @@ export const roundTotal = r => {
   for (const s of COMMON_SECTIONS) { const v = sectionScore(r, s); if (v != null) { any = true; sum += v; } }
   return any ? Math.round(sum * 100) / 100 : null;
 };
-// Điểm tiêu chí chung CHÍNH THỨC = lượt cao nhất đã có (Trung tâm > Phòng > Cá nhân). row = {self,dept,center}.
+// Lượt chấm đã ĐỦ chưa: mỗi phần phải nhập hết tiêu chí con (dữ liệu cũ không có tiêu chí con: đủ tổng của cả 3 phần).
+export const roundComplete = r => !!r && COMMON_SECTIONS.every(s => {
+  const vals = s.items.map(it => num(r.items?.[it.id]));
+  return vals.some(v => v != null) ? vals.every(v => v != null) : num(r[s.k]) != null;
+});
+// Điểm tiêu chí chung CHÍNH THỨC = lượt cao nhất đã chấm ĐỦ (Trung tâm > Phòng > Cá nhân); lượt chấm dở không ghi đè. row = {self,dept,center}.
 export const commonFinal = row => {
-  for (const [k] of [...COMMON_ROUNDS].reverse()) { const t = roundTotal(row?.[k]); if (t != null) return { total: t, from: k }; }
+  for (const [k] of [...COMMON_ROUNDS].reverse()) { if (roundComplete(row?.[k])) return { total: roundTotal(row[k]), from: k }; }
   return null;
 };
 
 // ── Công thức chính ──
-// items: [{ status: "completed"|"completed_late"|"overdue", weight, lateDays, rework }] — việc ĐÃ ĐẾN HẠN trong tháng.
+// items: [{ status, weight, lateDays, rework }]. Chỉ chấm việc ĐÃ CÓ KẾT QUẢ: hoàn thành, hoàn thành trễ, quá hạn.
+// Việc chưa đến hạn hoặc đang chờ duyệt được bỏ qua (không tính là "chưa làm").
 // common: kết quả commonFinal hoặc null.
-export function frameworkScore(items, cfg, common) {
+export const isScored = t => t.status === "completed" || t.status === "completed_late" || t.status === "overdue";
+export function frameworkScore(allItems, cfg, common) {
+  const items = allItems.filter(isScored);
   const w = t => t.weight ?? 1;
   const sum = f => Math.round(items.reduce((s, t) => s + f(t), 0) * 100) / 100;
   const isDone = t => t.status === "completed" || t.status === "completed_late";

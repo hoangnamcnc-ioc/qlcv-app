@@ -270,12 +270,11 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
 
   // Bản TOÀN CỤC (không lọc theo quyền xem) — chỉ dùng cho Báo cáo/xếp hạng để mọi vai trò thấy
   // số liệu hiệu suất nhất quán, đầy đủ (khớp với dữ liệu Hỗ trợ/dự án vốn đã tải toàn cục).
+  // KHÔNG áp bộ lọc ngày của Dashboard/Nhiệm vụ: nếu lọc, điểm KPI, phiếu xếp loại và chốt sổ sẽ sai.
   // KHÔNG dùng cho các danh sách thao tác — chúng vẫn giới hạn theo quyền qua "computed".
   const computedGlobal = useMemo(() => {
-    const all = (tasks || []).filter(t => !t.deleted && !t.pending_create && !t.create_rejected).map(t => ({ ...t, status: getStatus(t) }));
-    if (!dateFrom && !dateTo) return all;
-    return all.filter(t => { if (!t.deadline) return false; if (dateFrom && t.deadline < dateFrom) return false; if (dateTo && t.deadline > dateTo) return false; return true; });
-  }, [tasks, dateFrom, dateTo]);
+    return (tasks || []).filter(t => !t.deleted && !t.pending_create && !t.create_rejected).map(t => ({ ...t, status: getStatus(t) }));
+  }, [tasks]);
 
   const stats = useMemo(() => { const s = computed.reduce((a, t) => { a.total += 1; a[t.status] = (a[t.status] || 0) + 1; return a; }, { total: 0, on_time: 0, nearly_due: 0, overdue: 0, pending_approval: 0, completed_late: 0, completed: 0, pending_create: 0 }); s.pending_create = pendingCreateTasks.length; return s; }, [computed, pendingCreateTasks]);
   // Cùng các chỉ số trên nhưng tính theo TRỌNG SỐ quy đổi (nhiệm vụ định kỳ: ngày 0.25 … năm 3;

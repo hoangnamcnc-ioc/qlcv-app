@@ -6,6 +6,7 @@ import { isCompletedStatus, parseJSON, pendingApprovalDays, parseNowStr, working
 import { w, sumW, staffScore, managerScore } from "../scoring";
 import { kpiCfgFor, rankMinMonths, groupCoefCfg, supportCoefCfg } from "../kpiConfig";
 import { hoursSummary } from "../workHours";
+import { stepStatus } from "../stepTasks";
 import { commonFinal } from "../kpiFramework";
 
 // Toàn bộ logic tính hiệu suất/báo cáo: tổng hợp theo phòng ban, công thức điểm hiệu suất tháng,
@@ -15,14 +16,6 @@ import { commonFinal } from "../kpiFramework";
 const projRatingKey = (stars) => stars >= 5 ? "xuat_sac" : stars === 4 ? "tot" : stars >= 2 ? "tb" : "kem";
 // Quy đổi 1-3 sao duyệt từng bước (STEP_QUALITY ở Investment.jsx) sang cùng thang RATING
 const stepRatingKey = (q) => q >= 3 ? "xuat_sac" : q === 2 ? "tot" : "tb";
-// So sánh ngày duyệt bước (quality_at, định dạng dd/mm/yyyy) với hạn bước (end, ISO) để biết có trễ không
-const isStepLate = (s) => {
-  if (!s.end || !s.quality_at) return false;
-  const [d, m, y] = s.quality_at.split("/");
-  if (!d || !m || !y) return false;
-  return new Date(y, m - 1, d) > new Date(s.end);
-};
-
 // Trọng số quy đổi 1 trường hợp hỗ trợ người dùng (điện thoại/Zalo/email) thành "việc":
 // Khó = 1 việc, Trung bình = 1/2 việc, Nhanh = 1/4 việc
 // Hệ số của 1 bước (dự án/việc khác): sản phẩm chuẩn (coef) → nếu không có thì hệ số mặc định của nhóm N (mặc định N2) theo cấu hình tháng đến hạn
@@ -30,14 +23,6 @@ const stepWeight = (s, deadline, versions) => {
   if (Number.isFinite(Number(s.coef)) && Number(s.coef) > 0) return Number(s.coef);
   const d = new Date(deadline);
   return groupCoefCfg(kpiCfgFor(versions || [], d.getFullYear(), d.getMonth() + 1), s.grp || "N2");
-};
-// Bước "việc khác" duyệt xong sau hạn? (approved_at dạng dd/mm/yyyy)
-const isOtherStepLate = (s) => {
-  if (!s.deadline || !s.approved_at) return false;
-  const [d, m, y] = String(s.approved_at).split("/");
-  if (!d || !m || !y) return false;
-  const dl = new Date(s.deadline); dl.setHours(0, 0, 0, 0);
-  return new Date(y, m - 1, d) > dl;
 };
 export const SUPPORT_WEIGHT = { hard: 1, medium: 0.5, easy: 0.25 };
 
@@ -58,17 +43,21 @@ export default function useReports({ computed, computedGlobal, employees, curren
   })), [supportCases, kpiVersions]);
 
   // ── Nhiệm vụ ngân sách quy thành "việc hoàn thành" để không thiệt thòi so với người chỉ làm nhiệm vụ thường:
+  // (0) Bước đã quá hạn mà chưa xong tính là quá hạn (xem stepTasks.js).
   // (1) Mỗi BƯỚC đã duyệt+đánh giá tính 1 việc cho người chủ trì bước đó — không phải gộp cả dự án thành 1 việc,
   //     để không bị vướng ràng buộc "từ 5 việc/tháng mới đủ điều kiện chấm điểm".
   // (2) Khi cả dự án được BGĐ nghiệm thu (quality_rating), phụ trách chính được cộng thêm 1 việc đại diện quản lý tổng thể ──
   const projPseudoTasks = useMemo(() => {
     const out = [];
     for (const p of (projects || [])) {
-      for (const s of parseJSON(p.steps, [])) {
-        if (s.status !== "done" || !s.lead_eid || !s.quality) continue;
-        const deadline = s.end || p.quality_rated_at;
+      const steps = parseJSON(p.steps, []);
+      for (const [i, s] of steps.entries()) {
+        if (!s.lead_eid || (s.status === "done" && !s.quality)) continue;
+        const deadline = s.end || (s.status === "done" ? p.quality_rated_at : null);
         if (!deadline) continue;
-        out.push({ id: `projstep_${p.id}_${s.id}`, eid: s.lead_eid, deadline, status: isStepLate(s) ? "completed_late" : "completed", rating: stepRatingKey(s.quality), collab_eids: "[]", suspicious_completion: false, weight: stepWeight(s, deadline, kpiVersions) });
+        const status = stepStatus(steps, i, deadline, today, p.locked);
+        if (!status) continue;
+        out.push({ id: `projstep_${p.id}_${s.id}`, eid: s.lead_eid, deadline, status, rating: stepRatingKey(s.quality), collab_eids: "[]", suspicious_completion: false, weight: stepWeight(s, deadline, kpiVersions) });
       }
       if (p.quality_rating && p.quality_rated_at && p.lead_eid) {
         const status = p.quality_on_time === false ? "completed_late" : "completed";
@@ -83,9 +72,13 @@ export default function useReports({ computed, computedGlobal, employees, curren
   const otherPseudoTasks = useMemo(() => {
     const out = [];
     for (const t of (otherTasks || [])) {
-      for (const s of parseJSON(t.steps, [])) {
-        if (s.status !== "done" || !s.lead_eid || !s.deadline) continue;
-        out.push({ id: `otherstep_${t.id}_${s.id}`, eid: s.lead_eid, deadline: s.deadline, status: isOtherStepLate(s) ? "completed_late" : "completed", rating: stepRatingKey(s.quality || 2), collab_eids: JSON.stringify(s.collab_eids || []), suspicious_completion: false, weight: stepWeight(s, s.deadline, kpiVersions), rework_count: 0 });
+      if (t.pending_create || t.create_rejected) continue; // chưa được duyệt là việc chính thức
+      const steps = parseJSON(t.steps, []);
+      for (const [i, s] of steps.entries()) {
+        if (!s.lead_eid || !s.deadline) continue;
+        const status = stepStatus(steps, i, s.deadline, today, t.locked);
+        if (!status) continue;
+        out.push({ id: `otherstep_${t.id}_${s.id}`, eid: s.lead_eid, deadline: s.deadline, status, rating: stepRatingKey(s.quality || 2), collab_eids: JSON.stringify(s.collab_eids || []), suspicious_completion: false, weight: stepWeight(s, s.deadline, kpiVersions), rework_count: 0 });
       }
     }
     return out;

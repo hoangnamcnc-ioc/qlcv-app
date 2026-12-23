@@ -1,4 +1,4 @@
-import { FREQUENCIES } from "./constants";
+import { FREQUENCIES } from "./constants.js";
 
 // toISOString() luôn trả theo giờ UTC — với múi giờ Việt Nam (UTC+7), 00:00 giờ local là 17:00 UTC
 // NGÀY HÔM TRƯỚC, nên .toISOString().split("T")[0] bị lùi mất 1 ngày (todayStr luôn tính "hôm nay"
@@ -31,11 +31,12 @@ export const freqWeight = freq => FREQUENCIES.find(f => f.value === freq)?.weigh
 // So sánh với thời điểm nhân viên YÊU CẦU duyệt (requested_at), không phải lúc người duyệt bấm duyệt (completed_at) —
 // tránh nhân viên bị tính "trễ" oan vì Trưởng/Phó phòng duyệt chậm. Việc không qua bước yêu cầu duyệt (vd. admin gán completed
 // trực tiếp) thì mới dùng completed_at làm mốc dự phòng.
+const finishedAt = t => { const d = t.requested_at ? parseNowStr(t.requested_at) : (t.completed_at ? new Date(t.completed_at) : null); return d && !isNaN(d) ? d : null; };
 export const isCompletedLateByDate = t => {
   if (!t?.deadline) return false;
   const dl = new Date(t.deadline); if (isNaN(dl)) return false; dl.setHours(0, 0, 0, 0);
-  const fa = t.requested_at ? parseNowStr(t.requested_at) : (t.completed_at ? new Date(t.completed_at) : null);
-  if (!fa || isNaN(fa)) return false;
+  const fa = finishedAt(t);
+  if (!fa) return false;
   fa.setHours(0, 0, 0, 0);
   return fa > dl;
 };
@@ -53,7 +54,8 @@ export const workingDaysBetween = (from, to, holidays = []) => {
   for (let i = 0; i < 400; i++) { d.setDate(d.getDate() + 1); if (d > b) break; const dow = d.getDay(); if (dow !== 0 && dow !== 6 && !hol.has(toLocalYMD(d))) n++; }
   return n;
 };
-export const getStatus = t => { const dl = new Date(t.deadline); dl.setHours(0, 0, 0, 0); const d = Math.ceil((dl - today) / 86400000); if (t.completed) { if (t.late_reason || isCompletedLateByDate(t)) return "completed_late"; return "completed"; } if (t.completion_requested) return "pending_approval"; if (d < 0) return "overdue"; if (d <= 3) return "nearly_due"; return "on_time"; };
+// Trễ hay không xét theo NGÀY so với hạn hiện tại (đã gia hạn thì theo hạn mới); chỉ khi không có mốc ngày mới dựa vào "nguyên nhân trễ".
+export const getStatus = t => { const dl = new Date(t.deadline); dl.setHours(0, 0, 0, 0); const d = Math.ceil((dl - today) / 86400000); if (t.completed) { if (finishedAt(t) ? isCompletedLateByDate(t) : t.late_reason) return "completed_late"; return "completed"; } if (t.completion_requested) return "pending_approval"; if (d < 0) return "overdue"; if (d <= 3) return "nearly_due"; return "on_time"; };
 export const isCompletedStatus = s => s === "completed" || s === "completed_late";
 export const isLateStatus = s => s === "overdue" || s === "completed_late";
 export const parseJSON = (v, d = []) => { try { return JSON.parse(v || JSON.stringify(d)); } catch { return d; } };
