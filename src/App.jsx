@@ -32,6 +32,7 @@ const TaskList = lazy(()=>import("./components/TaskList"));
 const Reports = lazy(()=>import("./components/Reports"));
 const KpiTrends = lazy(()=>import("./components/KpiTrends"));
 const Personnel = lazy(()=>import("./components/Personnel"));
+const WorkloadPage = lazy(()=>import("./components/WorkloadPage"));
 import TaskModal from "./components/TaskModal";
 import { ViDate } from "./components/ViDate";
 import { askConfirm, askPrompt, askAlert } from "./dialog";
@@ -760,10 +761,66 @@ export default function App() {
   const inp={padding:"7px 10px",border:"1px solid #d1d5db",borderRadius:7,fontSize:13,background:"#fff",color:"#111",width:"100%",boxSizing:"border-box"};
   // Gom "Nhiệm vụ / Ngân sách / Khác / Hỗ trợ ND" vào 1 mục cha "Công việc" có tab con bên trong,
   // giảm số mục menu chính. workSubviews giữ nguyên đúng các id view cũ để không phải sửa logic render bên dưới.
-  const workSubviews=[{id:"tasks",icon:"📋",label:"Nhiệm vụ"},{id:"investment",icon:"💰",label:"Nhiệm vụ ngân sách"},{id:"othertasks",icon:"📌",label:"Nhiệm vụ khác"},{id:"supportcases",icon:"🎧",label:"Hỗ trợ người dùng/PAHT và vận hành DC",shortLabel:"Hỗ trợ ND"}];
+  const workSubviews=[{id:"tasks",icon:"📋",label:"Nhiệm vụ"},{id:"workload",icon:"📊",label:"Khối lượng việc"},...(canCreate?[{id:"workbalance",icon:"⚖️",label:"Cân bằng khối lượng"}]:[]),{id:"investment",icon:"💰",label:"Nhiệm vụ ngân sách"},{id:"othertasks",icon:"📌",label:"Nhiệm vụ khác"},{id:"supportcases",icon:"🎧",label:"Hỗ trợ người dùng/PAHT và vận hành DC",shortLabel:"Hỗ trợ ND"}];
   // "Nhiệm vụ định kỳ" là modal (không phải view riêng) nhưng vẫn hiện như 1 tab con trong "Công việc"
   const workExtras=canCreate?[{id:"recurring",icon:"🔄",label:"Nhiệm vụ định kỳ",onClick:()=>setShowRecurring(true)},{id:"bulkhandoff",icon:"🔁",label:"Bàn giao hàng loạt",onClick:openBulkHandoff}]:[];
   const myQueueTotal=myPendingTaskApprovals.length+myPendingExtRequests.length+unratedTasks.length+unreadCommentTasks.length+myPendingApprovals.length+myPendingProjectSteps.length+myPendingProjectExt.length+myPendingProjectStepExt.length+(myPendingCreateApprovals?.length||0);
+  const personnelProps=()=>({
+    isMobile:isMobile,
+    inp:inp,
+    meName:currentUser?.full_name,
+    meId:currentUser?.employee_id,
+    canManageHR:["admin","director"].includes(currentUser?.role),
+    hrById:hrById,
+    loadHr:loadHr,
+    saveHr:saveHr,
+    canSeeAll:canSeeAll,
+    canCreate:canCreate,
+    isAdmin:isAdmin,
+    userDept:userDept,
+    empDeptTab:empDeptTab,
+    setEmpDeptTab:setEmpDeptTab,
+    employees:employees,
+    computed:computed,
+    overloadThreshold:overloadThreshold,
+    setOverloadThreshold:setOverloadThreshold,
+    overloadedEmps:overloadedEmps,
+    deptEmps:deptEmps,
+    openCreateEmp:openCreateEmp,
+    openEditEmp:openEditEmp,
+    deleteEmployee:deleteEmployee,
+    updateEmployee:updateEmployee,
+    loadInfo:loadInfo,
+    hoursInfo:hoursInfo,
+    kpiLeave:kpiLeave,
+    saveLeaveDays:saveLeaveDays,
+    calcMonthPerf:calcMonthPerf,
+    managerPerf:managerPerf,
+    initialTab:personnelTab,
+    kpiCommon:kpiCommon,
+    saveKpiCommon:saveKpiCommon,
+    kpiCatalog:kpiCatalog,
+    saveCatalogItem:saveCatalogItem,
+    catalogProposals:catalogProposals,
+    approveCatalogProposal:approveCatalogProposal,
+    dismissCatalogProposal:dismissCatalogProposal,
+    currentUser:currentUser,
+    kpiVersions:kpiVersions,
+    saveKpiVersion:saveKpiVersion,
+    kpiGlobal:kpiGlobal,
+    saveKpiGlobal:saveKpiGlobal,
+    onLeave:leaveEmployee,
+    onRestore:restoreEmployee,
+    deptRows:deptRows,
+    addDept:addDept,
+    updateDept:updateDept,
+    deleteDept:deleteDept,
+    deptAudit:deptAudit,
+    deptOversight:deptOversight,
+    setDeptOverseer:setDeptOverseer,
+    transferDept:transferEmployeeDept,
+    canManageDept:["admin","director"].includes(currentUser?.role)
+  });
   const navItems=[{id:"dashboard",icon:"📊",label:"Tổng quan"},{id:"myqueue",icon:"🗂️",label:"Việc chờ xử lý",shortLabel:"Chờ xử lý",badge:myQueueTotal},{id:"work",icon:"💼",label:"Công việc"},{id:"calendar",icon:"🗓️",label:"Lịch (Hạn chót/Trực)",shortLabel:"Lịch"},...(canSeeDocumentsTab?[{id:"documents",icon:"📁",label:"Văn bản",badge:docsNeedingAttentionCount}]:[]),{id:"chat",icon:"💬",label:"Chat"},{id:"reports",icon:"📈",label:"Báo cáo"},...(canSeeAll?[{id:"kpitrends",icon:"📉",label:"KPI & Xu hướng",shortLabel:"KPI"}]:[]),{id:"employees",icon:"👥",label:"QL Nhân sự",shortLabel:"Nhân sự"},{id:"feedback",icon:"💡",label:"Góp ý"},{id:"help",icon:"📘",label:"Hướng dẫn"},...(canSeeAll?[{id:"activity",icon:"📜",label:"Nhật ký"}]:[]),...(["admin","director"].includes(currentUser?.role)?[{id:"chatlearn",icon:"🧠",label:"Trợ lý học"}]:[]),...(currentUser?.role==="admin"?[{id:"security",icon:"🔐",label:"Bảo mật"}]:[])];
   const isWorkView=workSubviews.some(w=>w.id===view);
   const getViewMeta=id=>navItems.find(n=>n.id===id)||workSubviews.find(w=>w.id===id);
@@ -1056,23 +1113,10 @@ export default function App() {
 
           {/* QL NHÂN SỰ */}
           {view==="employees"&&(
-            <Personnel
-              isMobile={isMobile} inp={inp} meName={currentUser?.full_name} meId={currentUser?.employee_id} canManageHR={["admin","director"].includes(currentUser?.role)}
-              hrById={hrById} loadHr={loadHr} saveHr={saveHr}
-              canSeeAll={canSeeAll} canCreate={canCreate} isAdmin={isAdmin}
-              userDept={userDept}
-              empDeptTab={empDeptTab} setEmpDeptTab={setEmpDeptTab}
-              employees={employees} computed={computed}
-              overloadThreshold={overloadThreshold} setOverloadThreshold={setOverloadThreshold}
-              overloadedEmps={overloadedEmps}
-              deptEmps={deptEmps}
-              openCreateEmp={openCreateEmp} openEditEmp={openEditEmp}
-              deleteEmployee={deleteEmployee} updateEmployee={updateEmployee} loadInfo={loadInfo} hoursInfo={hoursInfo} kpiLeave={kpiLeave} saveLeaveDays={saveLeaveDays} calcMonthPerf={calcMonthPerf} managerPerf={managerPerf} initialTab={personnelTab} kpiCommon={kpiCommon} saveKpiCommon={saveKpiCommon} kpiCatalog={kpiCatalog} saveCatalogItem={saveCatalogItem} catalogProposals={catalogProposals} approveCatalogProposal={approveCatalogProposal} dismissCatalogProposal={dismissCatalogProposal} currentUser={currentUser} kpiVersions={kpiVersions} saveKpiVersion={saveKpiVersion} kpiGlobal={kpiGlobal} saveKpiGlobal={saveKpiGlobal} onLeave={leaveEmployee} onRestore={restoreEmployee}
-              deptRows={deptRows} addDept={addDept} updateDept={updateDept} deleteDept={deleteDept} deptAudit={deptAudit}
-              deptOversight={deptOversight} setDeptOverseer={setDeptOverseer}
-              transferDept={transferEmployeeDept}
-              canManageDept={["admin","director"].includes(currentUser?.role)}
-            />
+            <Personnel {...personnelProps()} />
+          )}
+          {(view==="workload"||view==="workbalance")&&(
+            <WorkloadPage mode={view} {...personnelProps()} />
           )}
           {view==="activity"&&canSeeAll&&(
             <Suspense fallback={<div style={{padding:24,textAlign:"center",color:"#9ca3af"}}>Đang tải nhật ký…</div>}>
