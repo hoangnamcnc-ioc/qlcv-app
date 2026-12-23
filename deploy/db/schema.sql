@@ -1688,7 +1688,7 @@ begin
     select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'r' and c.relname not like '\_%'
   loop
-    if not has_any_column_privilege('anon', format('public.%I', r.relname), 'select,insert,update,delete') then
+    if not has_any_column_privilege('anon', format('public.%I', r.relname), 'select,insert,update') then
       execute format('grant select, insert, update, delete on public.%I to anon, authenticated', r.relname);
       raise notice 'Đã cấp quyền cho bảng %', r.relname;
     end if;
