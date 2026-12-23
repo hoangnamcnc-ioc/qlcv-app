@@ -60,6 +60,9 @@ notify pgrst, 'reload schema';
 sql = "\n".join(out)
 os.makedirs("deploy/db", exist_ok=True)
 open("deploy/db/schema.sql", "w", encoding="utf-8", newline="\n").write(sql)
-# Danh sách file đã gộp vào schema.sql — nangcap.sh dùng làm mốc để chỉ chạy các file SQL MỚI hơn
-open("deploy/db/baseline.txt", "w", encoding="utf-8", newline="\n").write("\n".join(os.path.basename(f) for f in files if re.match(r"(\d+)", os.path.basename(f)).group(1) not in skip) + "\n")
+# Danh sách file đã gộp vào schema.sql — nangcap.sh coi các file này là ĐÃ chạy, chỉ chạy các file mới hơn.
+# CHỈ tạo khi chưa có: không ghi đè, vì máy chủ đã chạy sẽ không được coi file mới là "đã chạy".
+if not os.path.exists("deploy/db/baseline.txt"):
+    names = [os.path.basename(f) for f in files if re.match(r"(\d+)", os.path.basename(f)).group(1) not in skip]
+    open("deploy/db/baseline.txt", "w", encoding="utf-8", newline="\n").write("\n".join(names) + "\n")
 print(len(sql.split("\n")), "dòng;", len(files), "file đánh số")

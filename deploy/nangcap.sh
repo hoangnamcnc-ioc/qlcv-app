@@ -18,10 +18,9 @@ if [ "$DRY" = 0 ]; then sudo -u qlcv git pull --ff-only; else sudo -u qlcv git f
 
 echo "== 3/4 File SQL mới =="
 psqlq -qc "create table if not exists public._qlcv_migrations (name text primary key, applied_at timestamptz default now())"
-# Lần đầu: coi các file đã nằm trong schema.sql là đã chạy
-if [ "$(psqlq -Atc "select count(*) from public._qlcv_migrations")" = "0" ]; then
-  while read -r f; do [ -n "$f" ] && psqlq -qc "insert into public._qlcv_migrations(name) values ('$f') on conflict do nothing"; done < "$APP/deploy/db/baseline.txt"
-fi
+# Các file đã nằm sẵn trong schema.sql (deploy/db/baseline.txt) luôn được coi là ĐÃ chạy — ghi một lần bằng một câu lệnh
+# (không dùng vòng lặp đọc từng dòng vì docker exec -i sẽ nuốt phần còn lại của danh sách).
+{ echo "insert into public._qlcv_migrations(name) values"; sed "s/.*/('&')/" "$APP/deploy/db/baseline.txt" | paste -sd, -; echo "on conflict do nothing;"; } | psqlq -q
 PENDING=$(cd "$APP/supabase" && ls [0-9]*.sql 2>/dev/null | python3 -c '
 import sys,re
 skip={"01","41","46","99"}
