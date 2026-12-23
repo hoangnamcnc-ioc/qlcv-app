@@ -3,6 +3,7 @@ import KpiConfig from "./KpiConfig";
 import KpiCommon from "./KpiCommon";
 import BackupRestore from "./BackupRestore";
 import PhieuXepLoai from "./PhieuXepLoai";
+import WorkloadBalance from "./WorkloadBalance";
 import KpiCatalog from "./KpiCatalog";
 import { DEPTS, DEPT_COLOR, deptLabel } from "../constants";
 import { ViDate } from "./ViDate";
@@ -10,7 +11,7 @@ import { askConfirm } from "../dialog";
 import { splitName, compareByTen } from "../helpers";
 
 // ── QL Nhân sự: gộp 3 mảng vào 1 mục có tab con ─────────────────────────────────
-//  • (Khối lượng việc & Cân bằng khối lượng đã chuyển sang menu Công việc — WorkloadPage.)
+//  • (Khối lượng việc đã chuyển sang menu Công việc — WorkloadPage.)
 //  • Hồ sơ nhân sự     → thông tin cá nhân + khen thưởng/kỷ luật + nghỉ phép (lưu trong cột employees.hr JSON).
 //  • Cơ cấu nhân sự    → thống kê giới tính / độ tuổi / trình độ / thâm niên / phòng ban.
 // Dữ liệu hồ sơ lưu ở 1 cột JSON "hr" (chạy supabase/10-hr-column.sql một lần).
@@ -40,7 +41,7 @@ const lbl = { fontSize: 11.5, color: "#6b7280", display: "block", marginBottom: 
 export default function Personnel(props) {
   const { employees, computed, canManageHR, meId, isAdmin, canManageDept, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, deptRows, addDept, updateDept, deleteDept, hrById, loadHr, saveHr } = props;
   // CHỈ Admin/Giám đốc được thêm–sửa–xóa & quản lý cơ cấu. Người khác chỉ XEM hồ sơ của CHÍNH MÌNH.
-  const [tab, setTab] = useState(props.initialTab && props.initialTab !== "workload" && props.initialTab !== "balance" ? props.initialTab : "profile");
+  const [tab, setTab] = useState(props.initialTab && props.initialTab !== "workload" ? props.initialTab : "profile");
   const canEditHr = !!canManageHR;
   // PII hồ sơ (hr) chỉ tải qua RPC có xác thực khi vào tab Hồ sơ / Cơ cấu — không nằm trong bản employees chung.
   useEffect(() => { if ((tab === "profile" || tab === "stats") && !hrById && loadHr) loadHr(); }, [tab]);
@@ -48,7 +49,7 @@ export default function Personnel(props) {
   const inp = { padding: "7px 10px", border: "1px solid #d1d5db", borderRadius: 7, fontSize: 13, background: "#fff", color: "#111", width: "100%", boxSizing: "border-box" };
   const card = { background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 16 };
   // Mọi người XEM được các tab; chỉ Admin/Giám đốc mới thêm–sửa–xóa. Tab Hồ sơ: người thường chỉ xem của chính mình.
-  const TABS = [["profile", canManageHR ? "👤 Hồ sơ nhân sự" : "👤 Hồ sơ của tôi"], ["stats", "📊 Cơ cấu nhân sự"], ["common", "📝 Tiêu chí chung"], ["phieu", "📄 Phiếu xếp loại"], ["catalog", "📚 Danh mục sản phẩm"], ["depts", "🏢 Phòng/Ban"], ...(canManageHR ? [["kpi", "⚙️ Cấu hình KPI"], ["backup", "💾 Sao lưu & Khôi phục"]] : [])];
+  const TABS = [["profile", canManageHR ? "👤 Hồ sơ nhân sự" : "👤 Hồ sơ của tôi"], ["stats", "📊 Cơ cấu nhân sự"], ["common", "📝 Tiêu chí chung"], ["phieu", "📄 Phiếu xếp loại"], ...(props.canCreate ? [["balance", "⚖️ Cân bằng khối lượng"]] : []), ["catalog", "📚 Danh mục sản phẩm"], ["depts", "🏢 Phòng/Ban"], ...(canManageHR ? [["kpi", "⚙️ Cấu hình KPI"], ["backup", "💾 Sao lưu & Khôi phục"]] : [])];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -61,6 +62,7 @@ export default function Personnel(props) {
       {tab === "profile" && <ProfileTab {...{ openCreateEmp: props.openCreateEmp, openEditEmp: props.openEditEmp, onLeave: props.onLeave, onRestore: props.onRestore, deleteEmployee: props.deleteEmployee, employees, computed, canEditHr, canManageHR, meId, canManageDept: canManageHR, isAdmin, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName: props.meName, hrById, saveHr }} />}
       {tab === "common" && <KpiCommon employees={employees} currentUser={props.currentUser} kpiCommon={props.kpiCommon || []} saveKpiCommon={props.saveKpiCommon} card={card} />}
       {tab === "phieu" && <PhieuXepLoai employees={employees} currentUser={props.currentUser} kpiCommon={props.kpiCommon || []} saveKpiCommon={props.saveKpiCommon} calcMonthPerf={props.calcMonthPerf} managerPerf={props.managerPerf} card={card} inp={props.inp} />}
+      {tab === "balance" && props.canCreate && <WorkloadBalance employees={employees} currentUser={props.currentUser} loadInfo={props.loadInfo} hoursInfo={props.hoursInfo} annualHours={props.kpiGlobal?.annualHours || 1888} leave={props.kpiLeave || {}} saveLeaveDays={props.saveLeaveDays} card={card} />}
       {tab === "catalog" && <KpiCatalog items={props.kpiCatalog || []} canEdit={canManageHR} onSave={props.saveCatalogItem} card={card} inp={props.inp} proposals={props.catalogProposals || []} onApproveProposal={props.approveCatalogProposal} onDismissProposal={props.dismissCatalogProposal} />}
       {tab === "backup" && canManageHR && <BackupRestore currentUser={props.currentUser} card={card} inp={props.inp} />}
       {tab === "kpi" && canManageHR && <KpiConfig versions={props.kpiVersions} canEdit={canManageHR} onSave={props.saveKpiVersion} kpiGlobal={props.kpiGlobal} onSaveGlobal={props.saveKpiGlobal} card={card} inp={props.inp} />}

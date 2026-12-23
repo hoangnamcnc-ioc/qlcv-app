@@ -41,6 +41,6 @@ export function leaderTodos(p) {
     add("proposals", "📚", "đề xuất sản phẩm mới (việc ngoài danh mục) chờ bạn xem xét đưa vào danh mục", p.proposals, "blue", { view: "employees", personnelTab: "catalog" });
   }
   add("templates", "🔄", "mẫu việc định kỳ chưa gắn sản phẩm chuẩn (hệ số KPI đang tính tạm theo tần suất)", p.templatesMissing, "blue", { view: "work" });
-  add("overload", "⚖️", "nhân viên đang gánh khối lượng tháng này từ ×1,5 trung vị phòng — cân nhắc cân bằng", p.overloaded, "amber", { view: "workbalance" });
+  add("overload", "⚖️", "nhân viên đang gánh khối lượng tháng này từ ×1,5 trung vị phòng — cân nhắc cân bằng", p.overloaded, "amber", { view: "employees", personnelTab: "balance" });
   return out;
 }

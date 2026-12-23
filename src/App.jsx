@@ -763,7 +763,7 @@ export default function App() {
   const inp={padding:"7px 10px",border:"1px solid #d1d5db",borderRadius:7,fontSize:13,background:"#fff",color:"#111",width:"100%",boxSizing:"border-box"};
   // Gom "Nhiệm vụ / Ngân sách / Khác / Hỗ trợ ND" vào 1 mục cha "Công việc" có tab con bên trong,
   // giảm số mục menu chính. workSubviews giữ nguyên đúng các id view cũ để không phải sửa logic render bên dưới.
-  const workSubviews=[{id:"tasks",icon:"📋",label:"Nhiệm vụ"},{id:"workload",icon:"📊",label:"Khối lượng việc"},...(canCreate?[{id:"workbalance",icon:"⚖️",label:"Cân bằng khối lượng"}]:[]),{id:"investment",icon:"💰",label:"Nhiệm vụ ngân sách"},{id:"othertasks",icon:"📌",label:"Nhiệm vụ khác"},{id:"supportcases",icon:"🎧",label:"Hỗ trợ người dùng/PAHT và vận hành DC",shortLabel:"Hỗ trợ ND"}];
+  const workSubviews=[{id:"tasks",icon:"📋",label:"Nhiệm vụ"},{id:"workload",icon:"📊",label:"Khối lượng việc"},{id:"investment",icon:"💰",label:"Nhiệm vụ ngân sách"},{id:"othertasks",icon:"📌",label:"Nhiệm vụ khác"},{id:"supportcases",icon:"🎧",label:"Hỗ trợ người dùng/PAHT và vận hành DC",shortLabel:"Hỗ trợ ND"}];
   // "Nhiệm vụ định kỳ" là modal (không phải view riêng) nhưng vẫn hiện như 1 tab con trong "Công việc"
   const workExtras=canCreate?[{id:"recurring",icon:"🔄",label:"Nhiệm vụ định kỳ",onClick:()=>setShowRecurring(true)},{id:"bulkhandoff",icon:"🔁",label:"Bàn giao hàng loạt",onClick:openBulkHandoff}]:[];
   const myQueueTotal=myPendingTaskApprovals.length+myPendingExtRequests.length+unratedTasks.length+unreadCommentTasks.length+myPendingApprovals.length+myPendingProjectSteps.length+myPendingProjectExt.length+myPendingProjectStepExt.length+(myPendingCreateApprovals?.length||0);
@@ -1117,8 +1117,8 @@ export default function App() {
           {view==="employees"&&(
             <Personnel {...personnelProps()} />
           )}
-          {(view==="workload"||view==="workbalance")&&(
-            <WorkloadPage mode={view} {...personnelProps()} />
+          {view==="workload"&&(
+            <WorkloadPage {...personnelProps()} />
           )}
           {view==="activity"&&canSeeAll&&(
             <Suspense fallback={<div style={{padding:24,textAlign:"center",color:"#9ca3af"}}>Đang tải nhật ký…</div>}>
