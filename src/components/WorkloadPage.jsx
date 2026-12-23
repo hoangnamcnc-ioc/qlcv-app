@@ -9,5 +9,5 @@ export default function WorkloadPage(props) {
     if (!props.canCreate) return null;
     return <WorkloadBalance employees={props.employees} currentUser={props.currentUser} loadInfo={props.loadInfo} hoursInfo={props.hoursInfo} annualHours={props.kpiGlobal?.annualHours || 1888} leave={props.kpiLeave || {}} saveLeaveDays={props.saveLeaveDays} card={card} />;
   }
-  return <Employees {...props} canCreate={props.canManageHR} isAdmin={props.canManageHR} />;
+  return <Employees {...props} />;
 }

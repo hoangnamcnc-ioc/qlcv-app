@@ -5,26 +5,20 @@ import { parseJSON } from "../helpers";
 
 export default function Employees({
   isMobile, inp,
-  canSeeAll, canCreate, isAdmin,
+  canSeeAll,
   userDept,
   empDeptTab, setEmpDeptTab,
   employees, computed,
   overloadThreshold, setOverloadThreshold,
   overloadedEmps,
   deptEmps,
-  openCreateEmp,
-  onRestore,
 }) {
-  const [showLeft, setShowLeft] = React.useState(false);
   // Thứ tự danh sách: "" = theo chức vụ (mặc định) · "az" / "za" = theo Tên.
   const [tenSort, setTenSort] = React.useState("");
   const nextSort = () => setTenSort(v => v === "" ? "az" : v === "az" ? "za" : "");
   const sortLabel = tenSort === "az" ? "Tên A→Z" : tenSort === "za" ? "Tên Z→A" : "Theo chức vụ";
   const base = deptEmps(empDeptTab);
   const rows = tenSort ? [...base].sort((a, b) => (tenSort === "az" ? 1 : -1) * compareByTen(a, b)) : base;
-  // Người ĐÃ NGHỈ VIỆC của phòng đang xem (giữ nguyên hồ sơ/lịch sử; không còn trong danh sách giao việc)
-  const leftList = (employees || []).filter(e => e.dept === empDeptTab && e.left_at).sort((a, b) => (b.left_at || "").localeCompare(a.left_at || ""));
-  const fmtD = d => (d || "").split("-").reverse().join("/");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: "10px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -45,7 +39,6 @@ export default function Employees({
           <span style={{ fontWeight: 600, fontSize: 13 }}>{deptLabel(empDeptTab)} — {deptEmps(empDeptTab).length} nhân viên</span>
           <div style={{ display: "flex", gap: 8 }}>
             <button onClick={nextSort} title="Đổi cách sắp xếp" style={{ background: "#fff", color: "#374151", border: "1px solid #d1d5db", borderRadius: 7, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>↕ {sortLabel}</button>
-            {canCreate && <button onClick={() => openCreateEmp(empDeptTab)} style={{ background: DEPT_COLOR[empDeptTab], color: "#fff", border: "none", borderRadius: 7, padding: "5px 12px", fontSize: 12, cursor: "pointer" }}>+ Thêm</button>}
           </div>
         </div>
 
@@ -116,25 +109,6 @@ export default function Employees({
         )}
       </div>
 
-      {leftList.length > 0 && (
-        <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
-          <div onClick={() => setShowLeft(v => !v)} style={{ padding: "10px 16px", background: "#f9fafb", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#6b7280" }}>
-            <span>🚪 Đã nghỉ việc — {deptLabel(empDeptTab)} ({leftList.length})</span><span>{showLeft ? "▲" : "▼"}</span>
-          </div>
-          {showLeft && leftList.map(emp => {
-            const open = (computed || []).filter(t => t.eid === emp.id && !isCompletedStatus(t.status)).length;
-            return (
-              <div key={emp.id} style={{ padding: "10px 16px", borderTop: "1px solid #f3f4f6", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", opacity: 0.85 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 500, fontSize: 13, color: "#374151" }}>{emp.name} <span style={{ fontSize: 11, color: "#9ca3af", fontWeight: 400 }}>· {emp.role}</span></div>
-                  <div style={{ fontSize: 11.5, color: "#6b7280" }}>Nghỉ từ <b>{fmtD(emp.left_at)}</b>{emp.left_note ? ` · ${emp.left_note}` : ""}{open > 0 ? <span style={{ color: "#b91c1c", fontWeight: 600 }}> · còn {open} việc đang mở chưa bàn giao</span> : ""}</div>
-                </div>
-                {isAdmin && onRestore && <button onClick={() => onRestore(emp)} style={{ padding: "4px 10px", border: "1px solid #86efac", borderRadius: 6, background: "#f0fdf4", color: "#15803d", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>↩️ Đi làm lại</button>}
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
