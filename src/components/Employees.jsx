@@ -41,7 +41,7 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
         ))}
       </div>
 
-      <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
+      <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflowX: "auto" }}>
         <div style={{ padding: "10px 16px", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f9fafb" }}>
           <span style={{ fontWeight: 600, fontSize: 13 }}>{deptLabel(empDeptTab)} — {deptEmps(empDeptTab).length} nhân viên</span>
           {canCreate && <button onClick={() => openCreateEmp(empDeptTab)} style={{ background: DEPT_COLOR[empDeptTab], color: "#fff", border: "none", borderRadius: 7, padding: "5px 12px", fontSize: 12, cursor: "pointer" }}>+ Thêm</button>}
@@ -79,7 +79,7 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
           </div>
         ) : (
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, tableLayout: "fixed" }}>
-            <thead><tr style={{ background: "#f9fafb" }}>{[["Họ và tên","22%"],["Chức vụ","13%"],["Đang TH","10%"],["Sắp HH","8%"],["Quá hạn","8%"],["HT quá hạn","9%"],["Phối hợp","10%"],["Tỷ lệ","10%"],["","10%"]].map(([h,w]) => <th key={h} style={{ padding: "8px 14px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}</th>)}</tr></thead>
+            <thead><tr style={{ background: "#f9fafb" }}>{[["Họ và tên","19%"],["Chức vụ","12%"],["Đang TH","9%"],["Sắp HH","8%"],["Quá hạn","8%"],["HT quá hạn","9%"],["Phối hợp","9%"],["Tỷ lệ","10%"],["","16%"]].map(([h,w]) => <th key={h} style={{ padding: "8px 14px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}</th>)}</tr></thead>
             <tbody>
               {deptEmps(empDeptTab).length === 0 && <tr><td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#9ca3af" }}>Chưa có nhân viên.</td></tr>}
               {deptEmps(empDeptTab).map(emp => {
@@ -110,8 +110,8 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
                         <span style={{ fontSize: 11, fontWeight: 600, color: rate >= 80 ? "#15803d" : rate >= 50 ? "#92400e" : "#b91c1c" }}>{rate}%</span>
                       </div>
                     </td>
-                    <td style={{ padding: "10px 14px" }}>
-                      {canCreate && <div style={{ display: "flex", gap: 4 }}>
+                    <td style={{ padding: "10px 6px" }}>
+                      {canCreate && <div style={{ display: "flex", gap: 4, flexWrap: "nowrap", justifyContent: "flex-end" }}>
                         <button onClick={() => openEditEmp(emp)} style={{ padding: "3px 7px", border: "1px solid #d1d5db", borderRadius: 5, background: "#f9fafb", cursor: "pointer", fontSize: 12 }}>✏️</button>
                         {isAdmin && onLeave && <button onClick={() => onLeave(emp)} title="Nghỉ việc — giữ nguyên toàn bộ lịch sử" style={{ padding: "3px 7px", border: "1px solid #fdba74", borderRadius: 5, background: "#fff7ed", cursor: "pointer", fontSize: 12, color: "#c2410c" }}>🚪</button>}
                       {isAdmin && <button onClick={() => confirmDelete(emp)} style={{ padding: "3px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>🗑️</button>}
