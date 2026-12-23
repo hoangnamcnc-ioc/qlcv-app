@@ -56,7 +56,7 @@ export default function Personnel(props) {
         ))}
       </div>
 
-      {tab === "profile" && <ProfileTab {...{ employees, computed, canEditHr, canManageHR, meId, canManageDept: canManageHR, isAdmin, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName: props.meName, hrById, saveHr }} />}
+      {tab === "profile" && <ProfileTab {...{ openCreateEmp: props.openCreateEmp, employees, computed, canEditHr, canManageHR, meId, canManageDept: canManageHR, isAdmin, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName: props.meName, hrById, saveHr }} />}
       {tab === "common" && <KpiCommon employees={employees} currentUser={props.currentUser} kpiCommon={props.kpiCommon || []} saveKpiCommon={props.saveKpiCommon} card={card} />}
       {tab === "phieu" && <PhieuXepLoai employees={employees} currentUser={props.currentUser} kpiCommon={props.kpiCommon || []} saveKpiCommon={props.saveKpiCommon} calcMonthPerf={props.calcMonthPerf} managerPerf={props.managerPerf} card={card} inp={props.inp} />}
       {tab === "catalog" && <KpiCatalog items={props.kpiCatalog || []} canEdit={canManageHR} onSave={props.saveCatalogItem} card={card} inp={props.inp} proposals={props.catalogProposals || []} onApproveProposal={props.approveCatalogProposal} onDismissProposal={props.dismissCatalogProposal} />}
@@ -145,7 +145,7 @@ function DeptRow({ readOnly = false, d, count, left = 0, onSave, onDelete, inp, 
 }
 
 // ── TAB HỒ SƠ ───────────────────────────────────────────────────────────────
-function ProfileTab({ employees, computed, canEditHr, canManageHR, meId, canManageDept, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName, hrById, saveHr }) {
+function ProfileTab({ openCreateEmp, openEditEmp, employees, computed, canEditHr, canManageHR, meId, canManageDept, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName, hrById, saveHr }) {
   const hrOf = id => (hrById && hrById[id]) || {}; // PII lấy từ map đã tải qua RPC (không đọc thẳng e.hr nữa)
   const ownMode = !canManageHR; // Người thường: chỉ xem hồ sơ của CHÍNH MÌNH, chỉ đọc
   const [selId, setSelId] = useState(ownMode ? meId : null);
@@ -195,6 +195,7 @@ function ProfileTab({ employees, computed, canEditHr, canManageHR, meId, canMana
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: 10, borderBottom: "1px solid #f1f5f9" }}>
           {depts.map(d => <button key={d} onClick={() => setEmpDeptTab(d)} style={{ padding: "4px 10px", border: "1px solid " + (empDeptTab === d ? DEPT_COLOR[d] : "#e5e7eb"), borderRadius: 6, background: empDeptTab === d ? DEPT_COLOR[d] + "18" : "#fff", color: empDeptTab === d ? DEPT_COLOR[d] : "#6b7280", fontSize: 12, cursor: "pointer" }}>{deptLabel(d)}</button>)}
         </div>
+        {canManageHR && openCreateEmp && <div style={{ padding: "8px 10px", borderBottom: "1px solid #f1f5f9" }}><button onClick={() => openCreateEmp(empDeptTab || depts[0])} style={{ width: "100%", background: "#4f46e5", color: "#fff", border: "none", borderRadius: 7, padding: "7px 10px", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>+ Thêm nhân sự mới</button></div>}
         <div style={{ maxHeight: 420, overflowY: "auto" }}>
           {list.map(e => { const hr = hrOf(e.id); const done = hr.dob || hr.phone || hr.education; return (
             <div key={e.id} onClick={() => open(e)} style={{ padding: "9px 12px", borderBottom: "1px solid #f8fafc", cursor: "pointer", background: selId === e.id ? "#eef2ff" : "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
