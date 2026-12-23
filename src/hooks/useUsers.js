@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { supabase } from "../supabase";
-import { askConfirm, askPrompt } from "../dialog";
+import { askConfirm, askPrompt, askAlert } from "../dialog";
+import { makeUsername, accountRoleFor } from "../accountName";
 
 // CRUD tài khoản đăng nhập (bảng users). BẢO MẬT (bước 1b): anon KHÔNG còn ghi trực tiếp bảng users
 // (revoke insert/update/delete) để chống tạo admin giả / đổi mật khẩu người khác. Mọi thao tác đi qua
@@ -45,6 +46,17 @@ export default function useUsers({ users, setUsers, showToast, setSaving, curren
     setUserEditId(null);
     showToast("Đã lưu tài khoản");
   };
+  // Tạo tài khoản kèm theo nhân viên mới. Mật khẩu mặc định → app bắt đổi ở lần đăng nhập đầu.
+  const createAccountFor = async emp => {
+    const username = makeUsername(emp.name, (users || []).map(u => u.username));
+    const { error } = await callAdmin("admin_upsert_user", {
+      p_id: null, p_username: username, p_password: "abc123", p_full_name: emp.name,
+      p_role: accountRoleFor(emp.role, emp.dept), p_employee_id: emp.id,
+    });
+    if (error) { showToast("Đã thêm nhân viên nhưng chưa tạo được tài khoản: " + (error.message || ""), "error"); return; }
+    await refreshUsers();
+    await askAlert(`Đã tạo tài khoản cho ${emp.name}\n\nTên đăng nhập: ${username}\nMật khẩu mặc định: abc123 (bắt buộc đổi khi đăng nhập lần đầu)`);
+  };
   const deleteUser = async id => {
     if (!await askConfirm("Xóa tài khoản này?")) return;
     const { error } = await callAdmin("admin_delete_user", { p_id: id });
@@ -59,5 +71,5 @@ export default function useUsers({ users, setUsers, showToast, setSaving, curren
     showToast(`Đã đặt lại mật khẩu của ${u.full_name} → abc123`);
   };
 
-  return { userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd };
+  return { userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd, createAccountFor };
 }
