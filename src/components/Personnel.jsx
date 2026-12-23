@@ -6,6 +6,7 @@ import PhieuXepLoai from "./PhieuXepLoai";
 import KpiCatalog from "./KpiCatalog";
 import { DEPTS, DEPT_COLOR, deptLabel } from "../constants";
 import { ViDate } from "./ViDate";
+import { askConfirm } from "../dialog";
 import { splitName, compareByTen } from "../helpers";
 
 // ── QL Nhân sự: gộp 3 mảng vào 1 mục có tab con ─────────────────────────────────
@@ -57,7 +58,7 @@ export default function Personnel(props) {
         ))}
       </div>
 
-      {tab === "profile" && <ProfileTab {...{ openCreateEmp: props.openCreateEmp, openEditEmp: props.openEditEmp, onLeave: props.onLeave, onRestore: props.onRestore, employees, computed, canEditHr, canManageHR, meId, canManageDept: canManageHR, isAdmin, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName: props.meName, hrById, saveHr }} />}
+      {tab === "profile" && <ProfileTab {...{ openCreateEmp: props.openCreateEmp, openEditEmp: props.openEditEmp, onLeave: props.onLeave, onRestore: props.onRestore, deleteEmployee: props.deleteEmployee, employees, computed, canEditHr, canManageHR, meId, canManageDept: canManageHR, isAdmin, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName: props.meName, hrById, saveHr }} />}
       {tab === "common" && <KpiCommon employees={employees} currentUser={props.currentUser} kpiCommon={props.kpiCommon || []} saveKpiCommon={props.saveKpiCommon} card={card} />}
       {tab === "phieu" && <PhieuXepLoai employees={employees} currentUser={props.currentUser} kpiCommon={props.kpiCommon || []} saveKpiCommon={props.saveKpiCommon} calcMonthPerf={props.calcMonthPerf} managerPerf={props.managerPerf} card={card} inp={props.inp} />}
       {tab === "catalog" && <KpiCatalog items={props.kpiCatalog || []} canEdit={canManageHR} onSave={props.saveCatalogItem} card={card} inp={props.inp} proposals={props.catalogProposals || []} onApproveProposal={props.approveCatalogProposal} onDismissProposal={props.dismissCatalogProposal} />}
@@ -146,7 +147,7 @@ function DeptRow({ readOnly = false, d, count, left = 0, onSave, onDelete, inp, 
 }
 
 // ── TAB HỒ SƠ ───────────────────────────────────────────────────────────────
-function ProfileTab({ openCreateEmp, openEditEmp, onLeave, onRestore, employees, computed, canEditHr, canManageHR, meId, canManageDept, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName, hrById, saveHr }) {
+function ProfileTab({ openCreateEmp, openEditEmp, onLeave, onRestore, deleteEmployee, employees, computed, canEditHr, canManageHR, meId, canManageDept, canSeeAll, userDept, updateEmployee, transferDept, isMobile, empDeptTab, setEmpDeptTab, deptEmps, inp, card, meName, hrById, saveHr }) {
   const hrOf = id => (hrById && hrById[id]) || {}; // PII lấy từ map đã tải qua RPC (không đọc thẳng e.hr nữa)
   const ownMode = !canManageHR; // Người thường: chỉ xem hồ sơ của CHÍNH MÌNH, chỉ đọc
   const [selId, setSelId] = useState(ownMode ? meId : null);
@@ -177,6 +178,11 @@ function ProfileTab({ openCreateEmp, openEditEmp, onLeave, onRestore, employees,
     setDraft(payload); setSaved(true); setTimeout(() => setSaved(false), 2000);
   };
 
+  // Xóa vĩnh viễn làm mất liên kết lịch sử → luôn hỏi lại và nhắc dùng "Nghỉ việc".
+  const confirmDelete = async emp => { if (await askConfirm(`XÓA VĨNH VIỄN "${emp.name}"?
+
+Việc cũ, điểm và bình luận của người này sẽ mất liên kết với tên người.
+Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" để giữ nguyên toàn bộ lịch sử.`)) deleteEmployee(emp.id); };
   const addReward = () => setDraft(d => ({ ...d, rewards: [...(d.rewards || []), { date: "", type: "reward", title: "", note: "" }] }));
   const setReward = (i, k, v) => setDraft(d => ({ ...d, rewards: d.rewards.map((r, j) => j === i ? { ...r, [k]: v } : r) }));
   const delReward = i => setDraft(d => ({ ...d, rewards: d.rewards.filter((_, j) => j !== i) }));
@@ -229,6 +235,7 @@ function ProfileTab({ openCreateEmp, openEditEmp, onLeave, onRestore, employees,
                 {canManageHR && openEditEmp && <button onClick={() => openEditEmp(sel)} style={{ background: "#fff", color: "#374151", border: "1px solid #d1d5db", borderRadius: 8, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>✏️ Sửa thông tin</button>}
                 {canManageHR && onLeave && !sel.left_at && <button onClick={() => onLeave(sel)} style={{ background: "#fff7ed", color: "#c2410c", border: "1px solid #fdba74", borderRadius: 8, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>🚪 Nghỉ việc</button>}
                 {canManageHR && onRestore && sel.left_at && <button onClick={() => onRestore(sel)} style={{ background: "#f0fdf4", color: "#15803d", border: "1px solid #86efac", borderRadius: 8, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>↩️ Đi làm lại</button>}
+                {canManageHR && deleteEmployee && <button onClick={() => confirmDelete(sel)} style={{ background: "#fff0f0", color: "#dc2626", border: "1px solid #fca5a5", borderRadius: 8, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>🗑️ Xóa</button>}
                 {canManageDept && transferDept && <button onClick={() => setXfer({ toDept: (DEPTS.find(d => d !== sel.dept) || ""), moveTasks: false })} style={{ background: "#fff", color: "#0891b2", border: "1px solid #a5f3fc", borderRadius: 8, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>🔀 Chuyển phòng</button>}
                 {canEditHr && <button onClick={save} disabled={saving} style={{ background: saved ? "#16a34a" : "#4f46e5", color: "#fff", border: "none", borderRadius: 8, padding: "7px 16px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>{saving ? "Đang lưu…" : saved ? "✓ Đã lưu" : "💾 Lưu hồ sơ"}</button>}
               </div>

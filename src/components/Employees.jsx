@@ -2,7 +2,6 @@ import React from "react";
 import { DEPTS, DEPT_COLOR, deptLabel } from "../constants";
 import { isCompletedStatus, splitName, compareByTen } from "../helpers";
 import { parseJSON } from "../helpers";
-import { askConfirm } from "../dialog";
 
 export default function Employees({
   isMobile, inp,
@@ -13,9 +12,8 @@ export default function Employees({
   overloadThreshold, setOverloadThreshold,
   overloadedEmps,
   deptEmps,
-  openCreateEmp, openEditEmp,
-  deleteEmployee,
-  onLeave, onRestore,
+  openCreateEmp,
+  onRestore,
 }) {
   const [showLeft, setShowLeft] = React.useState(false);
   // Thứ tự danh sách: "" = theo chức vụ (mặc định) · "az" / "za" = theo Tên.
@@ -27,11 +25,6 @@ export default function Employees({
   // Người ĐÃ NGHỈ VIỆC của phòng đang xem (giữ nguyên hồ sơ/lịch sử; không còn trong danh sách giao việc)
   const leftList = (employees || []).filter(e => e.dept === empDeptTab && e.left_at).sort((a, b) => (b.left_at || "").localeCompare(a.left_at || ""));
   const fmtD = d => (d || "").split("-").reverse().join("/");
-  // Xóa vĩnh viễn rất nguy hiểm (mất liên kết lịch sử) → luôn hỏi lại và nhắc dùng "Nghỉ việc".
-  const confirmDelete = async emp => { if (await askConfirm(`XÓA VĨNH VIỄN "${emp.name}"?
-
-Việc cũ, điểm và bình luận của người này sẽ mất liên kết với tên người.
-Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" để giữ nguyên toàn bộ lịch sử.`)) deleteEmployee(emp.id); };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: "10px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -76,11 +69,6 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
                     {ov > 0 && <span style={{ background: "#fee2e2", color: "#b91c1c", fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>!{ov}</span>}
                     {cl > 0 && <span style={{ background: "#fff1f2", color: "#991b1b", fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>⏰{cl}</span>}
                     {collabActiveMobile > 0 && <span style={{ background: "#ede9fe", color: "#7c3aed", fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>🤝{collabActiveMobile}</span>}
-                    {canCreate && <>
-                      <button onClick={() => openEditEmp(emp)} style={{ padding: "3px 7px", border: "1px solid #d1d5db", borderRadius: 5, background: "#f9fafb", cursor: "pointer", fontSize: 12 }}>✏️</button>
-                      {isAdmin && onLeave && <button onClick={() => onLeave(emp)} title="Nghỉ việc — giữ nguyên toàn bộ lịch sử" style={{ padding: "3px 7px", border: "1px solid #fdba74", borderRadius: 5, background: "#fff7ed", cursor: "pointer", fontSize: 12, color: "#c2410c" }}>🚪</button>}
-                      {isAdmin && <button onClick={() => confirmDelete(emp)} style={{ padding: "3px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>🗑️</button>}
-                    </>}
                   </div>
                 </div>
               );
@@ -88,9 +76,9 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
           </div>
         ) : (
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, tableLayout: "fixed" }}>
-            <thead><tr style={{ background: "#f9fafb" }}>{[["Họ và đệm","13%"],["Tên","8%"],["Chức vụ","11%"],["Đang TH","8%"],["Sắp HH","7%"],["Quá hạn","7%"],["HT quá hạn","9%"],["Phối hợp","8%"],["Tỷ lệ","13%"],["","16%"]].map(([h,w]) => <th key={h} onClick={h === "Tên" ? nextSort : undefined} style={{ cursor: h === "Tên" ? "pointer" : "default", padding: "8px 14px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}{h === "Tên" ? (tenSort === "az" ? " ▲" : tenSort === "za" ? " ▼" : " ↕") : ""}</th>)}</tr></thead>
+            <thead><tr style={{ background: "#f9fafb" }}>{[["Họ và đệm","13%"],["Tên","8%"],["Chức vụ","11%"],["Đang TH","8%"],["Sắp HH","7%"],["Quá hạn","7%"],["HT quá hạn","9%"],["Phối hợp","8%"],["Tỷ lệ","29%"]].map(([h,w]) => <th key={h} onClick={h === "Tên" ? nextSort : undefined} style={{ cursor: h === "Tên" ? "pointer" : "default", padding: "8px 14px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}{h === "Tên" ? (tenSort === "az" ? " ▲" : tenSort === "za" ? " ▼" : " ↕") : ""}</th>)}</tr></thead>
             <tbody>
-              {deptEmps(empDeptTab).length === 0 && <tr><td colSpan={10} style={{ padding: 24, textAlign: "center", color: "#9ca3af" }}>Chưa có nhân viên.</td></tr>}
+              {deptEmps(empDeptTab).length === 0 && <tr><td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#9ca3af" }}>Chưa có nhân viên.</td></tr>}
               {rows.map(emp => {
                 const et = computed.filter(t => t.eid === emp.id);
                 const ov = et.filter(t => t.status === "overdue").length;
@@ -119,13 +107,6 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
                         <div style={{ width: 50, height: 5, background: "#e5e7eb", borderRadius: 5, overflow: "hidden" }}><div style={{ height: "100%", width: rate + "%", background: rate >= 80 ? "#16a34a" : rate >= 50 ? "#f59e0b" : "#dc2626", borderRadius: 5 }} /></div>
                         <span style={{ fontSize: 11, fontWeight: 600, color: rate >= 80 ? "#15803d" : rate >= 50 ? "#92400e" : "#b91c1c" }}>{rate}%</span>
                       </div>
-                    </td>
-                    <td style={{ padding: "10px 6px" }}>
-                      {canCreate && <div style={{ display: "flex", gap: 4, flexWrap: "nowrap", justifyContent: "flex-end" }}>
-                        <button onClick={() => openEditEmp(emp)} style={{ padding: "3px 7px", border: "1px solid #d1d5db", borderRadius: 5, background: "#f9fafb", cursor: "pointer", fontSize: 12 }}>✏️</button>
-                        {isAdmin && onLeave && <button onClick={() => onLeave(emp)} title="Nghỉ việc — giữ nguyên toàn bộ lịch sử" style={{ padding: "3px 7px", border: "1px solid #fdba74", borderRadius: 5, background: "#fff7ed", cursor: "pointer", fontSize: 12, color: "#c2410c" }}>🚪</button>}
-                      {isAdmin && <button onClick={() => confirmDelete(emp)} style={{ padding: "3px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>🗑️</button>}
-                      </div>}
                     </td>
                   </tr>
                 );
