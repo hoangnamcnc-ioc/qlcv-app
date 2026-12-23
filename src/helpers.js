@@ -90,3 +90,8 @@ export const forceDownload = async (url, name) => {
     window.open(url, "_blank");
   }
 };
+
+// Tách họ tên tiếng Việt: từ cuối là Tên, phần còn lại là Họ và đệm.
+export const splitName = name => { const p = (name || "").trim().split(/\s+/); const ten = p.pop() || ""; return { hoDem: p.join(" "), ten }; };
+// So sánh theo Tên rồi đến Họ và đệm (đúng thứ tự chữ cái tiếng Việt).
+export const compareByTen = (a, b) => { const x = splitName(a.name), y = splitName(b.name); return x.ten.localeCompare(y.ten, "vi") || x.hoDem.localeCompare(y.hoDem, "vi"); };

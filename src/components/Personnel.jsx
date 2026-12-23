@@ -6,6 +6,7 @@ import PhieuXepLoai from "./PhieuXepLoai";
 import KpiCatalog from "./KpiCatalog";
 import { DEPTS, DEPT_COLOR, deptLabel } from "../constants";
 import { ViDate } from "./ViDate";
+import { splitName, compareByTen } from "../helpers";
 
 // ── QL Nhân sự: gộp 3 mảng vào 1 mục có tab con ─────────────────────────────────
 //  • (Khối lượng việc & Cân bằng khối lượng đã chuyển sang menu Công việc — WorkloadPage.)
@@ -155,7 +156,9 @@ function ProfileTab({ openCreateEmp, openEditEmp, employees, computed, canEditHr
   const [xfer, setXfer] = useState(null); // { toDept, moveTasks } khi đang mở form chuyển phòng
 
   const depts = ownMode ? [] : (canSeeAll ? DEPTS : userDept ? [userDept] : []);
-  const list = ownMode ? (employees || []).filter(e => e.id === meId) : deptEmps(empDeptTab || depts[0], true);
+  const [byTen, setByTen] = useState(false); // false = theo chức vụ · true = theo Tên A→Z
+  const baseList = ownMode ? (employees || []).filter(e => e.id === meId) : deptEmps(empDeptTab || depts[0], true);
+  const list = byTen ? [...baseList].sort(compareByTen) : baseList;
   const sel = employees.find(e => e.id === selId);
   useEffect(() => { if (ownMode && meId && selId !== meId) setSelId(meId); }, [ownMode, meId]);
 
@@ -196,10 +199,13 @@ function ProfileTab({ openCreateEmp, openEditEmp, employees, computed, canEditHr
           {depts.map(d => <button key={d} onClick={() => setEmpDeptTab(d)} style={{ padding: "4px 10px", border: "1px solid " + (empDeptTab === d ? DEPT_COLOR[d] : "#e5e7eb"), borderRadius: 6, background: empDeptTab === d ? DEPT_COLOR[d] + "18" : "#fff", color: empDeptTab === d ? DEPT_COLOR[d] : "#6b7280", fontSize: 12, cursor: "pointer" }}>{deptLabel(d)}</button>)}
         </div>
         {canManageHR && openCreateEmp && <div style={{ padding: "8px 10px", borderBottom: "1px solid #f1f5f9" }}><button onClick={() => openCreateEmp(empDeptTab || depts[0])} style={{ width: "100%", background: "#4f46e5", color: "#fff", border: "none", borderRadius: 7, padding: "7px 10px", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>+ Thêm nhân sự mới</button></div>}
+        {!ownMode && <div style={{ padding: "6px 10px", borderBottom: "1px solid #f1f5f9", display: "flex", gap: 6, alignItems: "center", fontSize: 11.5, color: "#6b7280" }}>Sắp xếp:
+          {[[false, "Chức vụ"], [true, "Tên A→Z"]].map(([v, t]) => <button key={t} onClick={() => setByTen(v)} style={{ padding: "3px 8px", border: "1px solid " + (byTen === v ? "#4f46e5" : "#e5e7eb"), background: byTen === v ? "#eef2ff" : "#fff", color: byTen === v ? "#4338ca" : "#6b7280", borderRadius: 6, fontSize: 11.5, cursor: "pointer" }}>{t}</button>)}
+        </div>}
         <div style={{ maxHeight: 420, overflowY: "auto" }}>
           {list.map(e => { const hr = hrOf(e.id); const done = hr.dob || hr.phone || hr.education; return (
             <div key={e.id} onClick={() => open(e)} style={{ padding: "9px 12px", borderBottom: "1px solid #f8fafc", cursor: "pointer", background: selId === e.id ? "#eef2ff" : "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div><div style={{ fontSize: 13, fontWeight: selId === e.id ? 600 : 400 }}>{e.name}{e.left_at && <span style={{ marginLeft: 6, fontSize: 10, color: "#b45309", background: "#fef3c7", borderRadius: 4, padding: "1px 5px" }}>Đã nghỉ</span>}</div><div style={{ fontSize: 11, color: "#9ca3af" }}>{e.role}</div></div>
+              <div><div style={{ fontSize: 13, fontWeight: selId === e.id ? 600 : 400 }}>{splitName(e.name).hoDem} <b>{splitName(e.name).ten}</b>{e.left_at && <span style={{ marginLeft: 6, fontSize: 10, color: "#b45309", background: "#fef3c7", borderRadius: 4, padding: "1px 5px" }}>Đã nghỉ</span>}</div><div style={{ fontSize: 11, color: "#9ca3af" }}>{e.role}</div></div>
               <span title={done ? "Đã có hồ sơ" : "Chưa cập nhật hồ sơ"} style={{ fontSize: 11 }}>{done ? "✅" : "◻️"}</span>
             </div>
           ); })}

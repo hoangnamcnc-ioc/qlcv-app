@@ -1,6 +1,6 @@
 import React from "react";
 import { DEPTS, DEPT_COLOR, deptLabel } from "../constants";
-import { isCompletedStatus } from "../helpers";
+import { isCompletedStatus, splitName, compareByTen } from "../helpers";
 import { parseJSON } from "../helpers";
 import { askConfirm } from "../dialog";
 
@@ -18,6 +18,12 @@ export default function Employees({
   onLeave, onRestore,
 }) {
   const [showLeft, setShowLeft] = React.useState(false);
+  // Thứ tự danh sách: "" = theo chức vụ (mặc định) · "az" / "za" = theo Tên.
+  const [tenSort, setTenSort] = React.useState("");
+  const nextSort = () => setTenSort(v => v === "" ? "az" : v === "az" ? "za" : "");
+  const sortLabel = tenSort === "az" ? "Tên A→Z" : tenSort === "za" ? "Tên Z→A" : "Theo chức vụ";
+  const base = deptEmps(empDeptTab);
+  const rows = tenSort ? [...base].sort((a, b) => (tenSort === "az" ? 1 : -1) * compareByTen(a, b)) : base;
   // Người ĐÃ NGHỈ VIỆC của phòng đang xem (giữ nguyên hồ sơ/lịch sử; không còn trong danh sách giao việc)
   const leftList = (employees || []).filter(e => e.dept === empDeptTab && e.left_at).sort((a, b) => (b.left_at || "").localeCompare(a.left_at || ""));
   const fmtD = d => (d || "").split("-").reverse().join("/");
@@ -44,12 +50,15 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
       <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflowX: "auto" }}>
         <div style={{ padding: "10px 16px", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f9fafb" }}>
           <span style={{ fontWeight: 600, fontSize: 13 }}>{deptLabel(empDeptTab)} — {deptEmps(empDeptTab).length} nhân viên</span>
-          {canCreate && <button onClick={() => openCreateEmp(empDeptTab)} style={{ background: DEPT_COLOR[empDeptTab], color: "#fff", border: "none", borderRadius: 7, padding: "5px 12px", fontSize: 12, cursor: "pointer" }}>+ Thêm</button>}
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={nextSort} title="Đổi cách sắp xếp" style={{ background: "#fff", color: "#374151", border: "1px solid #d1d5db", borderRadius: 7, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>↕ {sortLabel}</button>
+            {canCreate && <button onClick={() => openCreateEmp(empDeptTab)} style={{ background: DEPT_COLOR[empDeptTab], color: "#fff", border: "none", borderRadius: 7, padding: "5px 12px", fontSize: 12, cursor: "pointer" }}>+ Thêm</button>}
+          </div>
         </div>
 
         {isMobile ? (
           <div>
-            {deptEmps(empDeptTab).map(emp => {
+            {rows.map(emp => {
               const et = computed.filter(t => t.eid === emp.id);
               const ov = et.filter(t => t.status === "overdue").length;
               const cl = et.filter(t => t.status === "completed_late").length;
@@ -79,10 +88,10 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
           </div>
         ) : (
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, tableLayout: "fixed" }}>
-            <thead><tr style={{ background: "#f9fafb" }}>{[["Họ và tên","19%"],["Chức vụ","12%"],["Đang TH","9%"],["Sắp HH","8%"],["Quá hạn","8%"],["HT quá hạn","9%"],["Phối hợp","9%"],["Tỷ lệ","10%"],["","16%"]].map(([h,w]) => <th key={h} style={{ padding: "8px 14px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}</th>)}</tr></thead>
+            <thead><tr style={{ background: "#f9fafb" }}>{[["Họ và đệm","13%"],["Tên","8%"],["Chức vụ","11%"],["Đang TH","8%"],["Sắp HH","7%"],["Quá hạn","7%"],["HT quá hạn","9%"],["Phối hợp","8%"],["Tỷ lệ","13%"],["","16%"]].map(([h,w]) => <th key={h} onClick={h === "Tên" ? nextSort : undefined} style={{ cursor: h === "Tên" ? "pointer" : "default", padding: "8px 14px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}{h === "Tên" ? (tenSort === "az" ? " ▲" : tenSort === "za" ? " ▼" : " ↕") : ""}</th>)}</tr></thead>
             <tbody>
-              {deptEmps(empDeptTab).length === 0 && <tr><td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#9ca3af" }}>Chưa có nhân viên.</td></tr>}
-              {deptEmps(empDeptTab).map(emp => {
+              {deptEmps(empDeptTab).length === 0 && <tr><td colSpan={10} style={{ padding: 24, textAlign: "center", color: "#9ca3af" }}>Chưa có nhân viên.</td></tr>}
+              {rows.map(emp => {
                 const et = computed.filter(t => t.eid === emp.id);
                 const ov = et.filter(t => t.status === "overdue").length;
                 const cl = et.filter(t => t.status === "completed_late").length;
@@ -95,9 +104,10 @@ Nếu người này chỉ NGHỈ VIỆC, hãy bấm nút 🚪 "Nghỉ việc" đ
                 return (
                   <tr key={emp.id} style={{ borderBottom: "1px solid #f3f4f6", background: isOverload ? "#fff5f5" : "#fff" }}>
                     <td style={{ padding: "10px 14px" }}>
-                      <div style={{ fontWeight: 500 }}>{emp.name}</div>
+                      <div>{splitName(emp.name).hoDem}</div>
                       {isOverload && <span style={{ fontSize: 10, background: "#fee2e2", color: "#b91c1c", padding: "1px 6px", borderRadius: 8 }}>⚠️ Quá tải</span>}
                     </td>
+                    <td style={{ padding: "10px 14px", fontWeight: 600 }}>{splitName(emp.name).ten}</td>
                     <td style={{ padding: "10px 14px", color: "#6b7280" }}>{emp.role}{emp.no_kpi && <span title="Không giao việc / không tính KPI" style={{ marginLeft: 6, background: "#f1f5f9", color: "#64748b", padding: "1px 6px", borderRadius: 6, fontSize: 10, fontWeight: 600 }}>🚫 KPI</span>}</td>
                     <td style={{ padding: "10px 14px" }}>{ac > 0 ? <span style={{ background: isOverload ? "#fee2e2" : "#e0e7ff", color: isOverload ? "#b91c1c" : "#4338ca", fontSize: 12, padding: "2px 8px", borderRadius: 8, fontWeight: isOverload ? 700 : 400 }}>{ac}{isOverload ? " ⚠" : ""}</span> : <span style={{ color: "#9ca3af", fontSize: 12 }}>0</span>}</td>
                     <td style={{ padding: "10px 14px" }}>{nd > 0 ? <span style={{ background: "#fef9c3", color: "#92400e", fontSize: 12, padding: "2px 8px", borderRadius: 8 }}>⚠ {nd}</span> : "–"}</td>
