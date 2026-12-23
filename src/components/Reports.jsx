@@ -4,10 +4,10 @@ import RaterStats from "./RaterStats";
 import { GRADING_START, GRADE_MINS } from "../constants";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from "recharts";
 import { DEPTS, DEPT_COLOR, deptLabel, VI_MONTHS, STATUS } from "../constants";
-import { fmtDate } from "../helpers";
+import { fmtDate, yearOptions } from "../helpers";
 import { GradingTab, ExecTab, TaskResultReportTab, CatalogTab } from "./ExecReports";
 
-// Làm tròn 2 chữ số cho các cột "việc quy đổi" (trọng số 0.25/1.5/2.5…) — tránh hiển thị số lẻ float kiểu 12.379999999999
+// Làm tròn 2 chữ số cho các cột "việc quy đổi" (hệ số Bảng KPI) — tránh hiển thị số lẻ float kiểu 12.379999999999
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow,
@@ -18,7 +18,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
   repStats, repStatsPrev, repTasks, repDeptData, repEmpData, repMonthTrend,
   leaderboard, managerBoard, managerLeaderboard,
   lateReasonStats,
-  getEmp, setModal, loadComments, deptLeaderName, hideApprovers,
+  getEmp, setModal, loadComments, approverOf, hideApprovers,
   canExec, myEid, rejectedCreateTasks = [], computed, monthlyScores, snapshotMonth, syncManagerSnapshots, currentUser, overloadThreshold, kpiOnTime,
 }) {
   const [whyEmp, setWhyEmp] = useState(null); // nhân viên đang xem giải thích điểm (tháng)
@@ -36,7 +36,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
       </div>
 
       {repTab === "grading" && canExec && <GradingTab key={`${GRADING_START.year}-${GRADING_START.month}-${GRADE_MINS.excellent}-${GRADE_MINS.good}-${GRADE_MINS.pass}`} isMobile={isMobile} inp={inp} monthlyScores={monthlyScores} hoursInfo={hoursInfo} kpiLeave={kpiLeave} kpiGlobal={kpiGlobal} leftEids={leftEids} empNow={empNow} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} />}
-      {repTab === "exec" && canExec && <ExecTab isMobile={isMobile} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} overloadThreshold={overloadThreshold} deptLeaderName={deptLeaderName} hideApprovers={hideApprovers} />}
+      {repTab === "exec" && canExec && <ExecTab isMobile={isMobile} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} overloadThreshold={overloadThreshold} approverOf={approverOf} hideApprovers={hideApprovers} />}
       {repTab === "kq_nv" && canExec && <TaskResultReportTab inp={inp} computed={computed} getEmp={getEmp} currentUser={currentUser} />}
       {repTab === "catalog" && <CatalogTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} />}
       {repTab === "extensions" && <ExtensionsTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} />}
@@ -46,7 +46,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
       {repTab === "monthly" && (<>
         <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <select value={repMonth} onChange={e => setRepMonth(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "6px 10px" }}>{VI_MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}</select>
-          <select value={repYear} onChange={e => setRepYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{[2023,2024,2025,2026,2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+          <select value={repYear} onChange={e => setRepYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
           <span style={{ fontSize: 13, color: "#6b7280" }}>{repTasks.length} nhiệm vụ</span>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(5,1fr)", gap: 12 }}>
@@ -61,7 +61,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
             <div key={c.label} style={{ background: c.bg, borderRadius: 10, padding: 14 }}>
               <div style={{ fontSize: 20, marginBottom: 4 }}>{c.icon}</div>
               <div style={{ fontSize: 24, fontWeight: 700, color: c.col }}>{c.val}</div>
-              <div title="Đã quy đổi theo trọng số nhiệm vụ định kỳ (ngày 0.25 · tuần 1 · 2 tuần 1.5 · tháng 2.5 · quý/6 tháng/năm 3)" style={{ fontSize: 10.5, color: c.col, opacity: 0.65, marginTop: 2 }}>≈ {c.sub} quy đổi</div>
+              <div title="Tổng hệ số của các việc theo Bảng KPI (việc chưa gắn sản phẩm chưa tính)" style={{ fontSize: 10.5, color: c.col, opacity: 0.65, marginTop: 2 }}>≈ {c.sub} quy đổi</div>
               <div style={{ fontSize: 12, color: c.col, opacity: 0.8, marginTop: 2 }}>{c.label}</div>
               {hasPrev && <div title={`Tháng trước (${repStatsPrev.label}): ${c.prev}${c.pct?"%":""}`} style={{ fontSize: 11, marginTop: 4, color: arrowCol, fontWeight: 600 }}>{diff === 0 ? "→ 0" : `${diff > 0 ? "▲" : "▼"} ${Math.abs(c.pct ? diff : diffPct)}${c.pct ? " điểm%" : "%"}`} <span style={{ color: c.col, opacity: 0.55, fontWeight: 400 }}>vs kỳ trước</span></div>}
               {c.pct && kpiOnTime != null && <div style={{ fontSize: 10.5, marginTop: 3, fontWeight: 700, color: repStats.rate >= kpiOnTime ? "#15803d" : "#b91c1c" }}>🎯 Chỉ tiêu {kpiOnTime}%: {repStats.rate >= kpiOnTime ? "Đạt" : "Chưa đạt"}</div>}
@@ -74,7 +74,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
               <span style={{ fontWeight: 600, fontSize: 13 }}>Hiệu suất phòng ban</span>
               <div style={{ display: "flex", gap: 4 }}>
                 {[["raw","Đầu việc"],["w","Quy đổi"]].map(([m, lb]) => (
-                  <button key={m} onClick={() => setChartMode(m)} title={m === "w" ? "Nhân trọng số nhiệm vụ định kỳ (ngày 0.25 · tuần 1 · 2 tuần 1.5 · tháng 2.5 · quý/6 tháng/năm 3)" : "Đếm số đầu việc, mỗi nhiệm vụ = 1"} style={{ padding: "3px 10px", fontSize: 11, borderRadius: 7, cursor: "pointer", border: "1px solid " + (chartMode === m ? "#4f46e5" : "#e5e7eb"), background: chartMode === m ? "#eef2ff" : "#fff", color: chartMode === m ? "#4338ca" : "#9ca3af", fontWeight: chartMode === m ? 600 : 400 }}>{lb}</button>
+                  <button key={m} onClick={() => setChartMode(m)} title={m === "w" ? "Tính theo hệ số sản phẩm trong Bảng KPI" : "Đếm số đầu việc, mỗi nhiệm vụ = 1"} style={{ padding: "3px 10px", fontSize: 11, borderRadius: 7, cursor: "pointer", border: "1px solid " + (chartMode === m ? "#4f46e5" : "#e5e7eb"), background: chartMode === m ? "#eef2ff" : "#fff", color: chartMode === m ? "#4338ca" : "#9ca3af", fontWeight: chartMode === m ? 600 : 400 }}>{lb}</button>
                 ))}
               </div>
             </div>
@@ -95,7 +95,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
               {!isMobile && <span style={{ fontSize: 11, color: "#9ca3af" }}>Điểm = Thời hạn(60%) + Chất lượng(40%) − Phạt + Thưởng KL + Thưởng ưu tiên + Thưởng PH · Phạt 2đ/việc trễ & quá hạn · Thưởng KL: +1đ/việc vượt 15, tối đa +10đ · Thưởng ưu tiên: +0.5đ/việc Cao đúng hạn, tối đa +5đ · Chỉ tính trên việc ĐÃ ĐẾN HẠN (≥5)</span>}
             </div>
             <div style={{ padding: "8px 16px", background: "#fffbeb", borderBottom: "1px solid #fde68a", fontSize: 11.5, color: "#92400e", lineHeight: 1.65 }}>
-              ⚠️ Cột <b>Tổng</b> ở đây là <b>việc quy đổi của riêng tháng đang chọn</b>, đã cộng cả: việc <b>phối hợp</b> (mỗi việc = ½ trọng số),
+              ⚠️ Cột <b>Tổng</b> ở đây là <b>việc quy đổi của riêng tháng đang chọn</b>, đã cộng cả: việc <b>phối hợp</b> (mỗi việc = ½ hệ số),
               trường hợp <b>Hỗ trợ ND / Xử lý lỗi TTDL</b> và bước <b>dự án ngân sách</b>.
               Vì một nhiệm vụ được tính cho <i>cả</i> người chủ trì lẫn người phối hợp nên <b>đừng cộng dồn cột này để so với cột "Quy đổi" ở bảng Tổng hợp điều hành</b> —
               bảng đó chỉ tính nhiệm vụ, gom theo phòng và trên toàn bộ thời gian.
@@ -176,7 +176,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
         {canExec && <RaterStats tasks={computed} year={rankYear} card={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb" }} />}
         <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600, fontSize: 14 }}>🏆 Xếp hạng năm</span>
-          <select value={rankYear} onChange={e => setRankYear(Number(e.target.value))} style={{ ...inp, width: 100, padding: "6px 10px" }}>{[2023,2024,2025,2026,2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+          <select value={rankYear} onChange={e => setRankYear(Number(e.target.value))} style={{ ...inp, width: 100, padding: "6px 10px" }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
         </div>
         <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
           <div style={{ padding: "8px 16px", borderBottom: "1px solid #e5e7eb", fontSize: 11, color: "#9ca3af" }}>Điểm TB năm = trung bình có điều chỉnh theo số tháng đủ ĐK (≥5 việc đến hạn) — càng ít tháng dữ liệu, điểm càng được kéo gần về mức trung bình chung để tránh 1 tháng may mắn xếp trên người có nhiều tháng ổn định. Bấm ℹ️ để xem chi tiết.</div>
@@ -579,7 +579,7 @@ function MeTab({ isMobile, inp, myEid, repEmpData = [], managerBoard = [], leade
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <select value={repMonth} onChange={e => setRepMonth(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "6px 10px" }}>{VI_MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}</select>
-        <select value={repYear} onChange={e => setRepYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{[2023,2024,2025,2026,2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+        <select value={repYear} onChange={e => setRepYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
         {me && <span style={{ fontSize: 13, color: "#6b7280" }}>{me.name} · {deptLabel(me.dept)}{isMgr ? " · Điều hành" : ""}</span>}
       </div>
 
@@ -658,7 +658,7 @@ function ManagerBoard({ data, isMobile, yearly, onWhy }) {
     <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #bae6fd", overflow: "hidden" }}>
       <div style={{ padding: "10px 16px", borderBottom: "1px solid #e5e7eb", background: "#f0f9ff" }}>
         <span style={{ fontWeight: 600, fontSize: 13, color: "#075985" }}>🏛️ Điểm điều hành — Trưởng/Phó phòng {yearly ? "(cả năm)" : "(tháng)"}</span>
-        {!isMobile && <div style={{ fontSize: 11, color: "#6b7280", marginTop: 3, lineHeight: 1.6 }}>Điểm theo <b>kết quả điều hành cả phòng</b>: Đúng hạn phòng (60%) + Chất lượng phòng (40%) − Tồn đọng quá hạn + Thưởng khối lượng (bình quân &gt;10 việc quy đổi/người). Đủ ĐK khi phòng có ≥5 việc quy đổi đã đến hạn/tháng. <b>Xếp hạng riêng, không so trực tiếp với nhân viên.</b></div>}
+        {!isMobile && <div style={{ fontSize: 11, color: "#6b7280", marginTop: 3, lineHeight: 1.6 }}>Điểm theo <b>kết quả điều hành cả phòng</b> theo cùng khung KPI: tiêu chí chung (30) + 70% × trung bình số lượng, tiến độ, chất lượng. Đủ điều kiện khi phòng có ≥5 việc đã gắn sản phẩm KPI đến hạn trong tháng. <b>Xếp hạng riêng, không so trực tiếp với nhân viên.</b></div>}
       </div>
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: isMobile ? 0 : 520 }}>

@@ -3,12 +3,13 @@ import { COMMON_SECTIONS, COMMON_ROUNDS, roundTotal, roundComplete, sectionScore
 import { parseJSON } from "../helpers";
 import { wasActiveIn, deptLabel } from "../constants";
 import { ViMonth } from "./ViDate";
+import { canScoreDept } from "../approvalRules";
 
 const curMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 const FULL = ["admin", "director"], LEADS = ["manager", "deputy_manager", "manager_hcth"];
 
 // Chấm TIÊU CHÍ CHUNG (30 điểm) theo tháng, từng tiêu chí con như Phiếu xếp loại: 3 lượt — cá nhân tự chấm → lãnh đạo phòng → lãnh đạo Trung tâm.
-// Điểm chính thức = lượt cao nhất đã chấm đủ. Quyền: ai cũng tự chấm mình; Trưởng/Phó phòng chấm người cùng phòng; Admin/Giám đốc chấm mọi lượt.
+// Điểm chính thức = lượt cao nhất đã chấm đủ. Quyền: ai cũng tự chấm mình; Trưởng/Phó phòng chấm người cùng phòng (không tự chấm lượt này cho mình; Phó không chấm Trưởng); Admin/Giám đốc chấm mọi lượt.
 export default function KpiCommon({ employees, currentUser, kpiCommon, saveKpiCommon, card }) {
   const [ym, setYm] = useState(curMonth());
   const [sel, setSel] = useState("");
@@ -21,7 +22,7 @@ export default function KpiCommon({ employees, currentUser, kpiCommon, saveKpiCo
   const empId = rows.some(e => e.id === sel) ? sel : (rows.find(e => e.id === myEid)?.id || rows[0]?.id || "");
   const emp = rows.find(e => e.id === empId);
   const rec = emp && kpiCommon.find(k => k.eid === emp.id && k.year === y && k.month === m);
-  const canRound = r => !!emp && (isFull || (r === "self" && emp.id === myEid) || (r === "dept" && isLead && me && emp.dept === me.dept));
+  const canRound = r => !!emp && (isFull || (r === "self" && emp.id === myEid) || (r === "dept" && canScoreDept(currentUser, me, emp)));
   const stored = r => parseJSON(rec?.[r], null) || {};
   const cur = r => draft[r] || stored(r);
   const setItem = (r, id, v) => setDraft(d => ({ ...d, [r]: { ...cur(r), items: { ...(cur(r).items || {}), [id]: v } } }));

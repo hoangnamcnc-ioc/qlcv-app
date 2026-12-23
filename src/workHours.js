@@ -6,7 +6,7 @@ export const LOAD_LOW = 80, LOAD_HIGH = 110; // % định mức: dưới = thi�
 export const taskHours = (task, catalogByCode) => {
   const h = Number(catalogByCode?.get(task.catalog_code)?.hours);
   if (task.catalog_code && h > 0) return { hours: h, estimated: false };
-  return { hours: (task.weight ?? 1) * 5 / ASSUMED_DIFFICULTY, estimated: true };
+  return { hours: (Number(task.weight) || 0) * 5 / ASSUMED_DIFFICULTY, estimated: true };
 };
 // 1888 giờ đã trừ phép năm; leaveDays chỉ gồm nghỉ NGOÀI phép năm (ốm, thai sản, không lương, đi học)
 export const monthNormHours = (annualHours, leaveDays = 0) => Math.max(0, annualHours / 12 - HOURS_PER_DAY * (Number(leaveDays) || 0));

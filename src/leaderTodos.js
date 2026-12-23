@@ -1,5 +1,6 @@
 // VIỆC LÃNH ĐẠO CẦN THỰC HIỆN — danh sách nhắc khi Trưởng/Phó phòng, Ban Giám đốc, Admin đăng nhập. Hàm thuần, có test.
 import { roundComplete } from "./kpiFramework.js";
+import { canScoreDept } from "./approvalRules.js";
 
 export const LEADER_ROLES_USER = ["admin", "director", "manager", "deputy_manager", "manager_hcth"];
 export const isLeaderUser = role => LEADER_ROLES_USER.includes(role);
@@ -30,7 +31,7 @@ export function leaderTodos(p) {
   const people = (p.employees || []).filter(e => !e.no_kpi && wasActiveIn(e, py, pm));
   if (p.me && !hasRound(p.kpiCommon, p.me.id, py, pm, "self")) add("self", "📝", `bản thân chưa tự chấm tiêu chí chung ${label}`, 1, "blue", { view: "employees", personnelTab: "common" });
   if (p.role !== "admin" && p.me && p.role !== "director") {
-    const mine = people.filter(e => e.dept === p.me.dept && e.id !== p.me.id && !hasRound(p.kpiCommon, e.id, py, pm, "dept"));
+    const mine = people.filter(e => canScoreDept({ role: p.role, employee_id: p.me.id }, p.me, e) && !hasRound(p.kpiCommon, e.id, py, pm, "dept"));
     add("dept", "📝", `nhân viên trong phòng chưa được bạn chấm tiêu chí chung ${label}`, mine.length, "amber", { view: "employees", personnelTab: "common" });
   }
   if (full) {
@@ -40,7 +41,11 @@ export function leaderTodos(p) {
     if (!sealed && (p.inGradingScope ? p.inGradingScope(py, pm) : true)) add("seal", "🔒", `tháng ${label} chưa chốt sổ điểm — nên chốt để điểm không đổi khi dữ liệu bị sửa`, 1, "amber", { view: "reports", repTab: "grading" });
     add("proposals", "📚", "đề xuất sản phẩm mới (việc ngoài danh mục) chờ bạn xem xét đưa vào danh mục", p.proposals, "blue", { view: "employees", personnelTab: "catalog" });
   }
-  add("templates", "🔄", "mẫu việc định kỳ chưa gắn sản phẩm chuẩn (hệ số KPI đang tính tạm theo tần suất)", p.templatesMissing, "blue", { view: "work" });
+  add("templates", "🔄", "mẫu việc định kỳ chưa gắn sản phẩm trong Bảng KPI — việc sinh ra KHÔNG được tính điểm", p.templatesMissing, "blue", { view: "work" });
+  add("noproduct", "📚", "nhiệm vụ tháng này và tháng trước chưa gắn sản phẩm trong Bảng KPI — chưa được tính điểm (bấm Sửa để gắn)", p.noProduct, "amber", { view: "work" });
+  add("support", "🎧", "trường hợp hỗ trợ/vận hành tháng này và tháng trước chưa xác nhận hoặc chưa gắn sản phẩm (chưa tính điểm)", p.supportWaiting, "amber", { view: "supportcases" });
+  add("projsteps", "💰", "bước nhiệm vụ ngân sách chưa gắn sản phẩm trong Bảng KPI — chưa được tính điểm", p.projSteps, "amber", { view: "investment" });
+  add("othersteps", "📌", "bước nhiệm vụ khác chưa gắn sản phẩm trong Bảng KPI — chưa được tính điểm", p.otherSteps, "amber", { view: "othertasks" });
   add("overload", "⚖️", "nhân viên đang gánh khối lượng tháng này từ ×1,5 trung vị phòng — cân nhắc cân bằng", p.overloaded, "amber", { view: "employees", personnelTab: "balance" });
   return out;
 }

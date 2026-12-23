@@ -9,8 +9,9 @@ export const daysLate = (deadline, todayStr) => {
   return Number.isNaN(a) || Number.isNaN(b) ? 0 : Math.round((b - a) / 86400000);
 };
 
-// Việc định kỳ HÀNG NGÀY (trọng số 0.25) sinh ~24 việc/ngày → không đưa vào nhắc/leo thang để khỏi gây nhiễu.
-export const isDailyRecurring = t => !!t && !!t.template_id && (t.weight ?? 1) <= 0.25;
+// Việc định kỳ HÀNG NGÀY sinh ~24 việc/ngày → không đưa vào nhắc/leo thang để khỏi gây nhiễu. Nhận theo TẦN SUẤT của mẫu
+// (is_daily do catalogCoef.js/digest.js gắn); dữ liệu cũ không còn mẫu thì theo dấu trọng số 0,25 trước đây.
+export const isDailyRecurring = t => !!t && !!t.template_id && (t.is_daily ?? (!t.catalog_code && t.weight != null && Number(t.weight) === 0.25));
 
 // Việc còn "treo" (chưa xong, chưa chờ duyệt, không phải việc hằng ngày/việc chờ duyệt tạo) và đã trễ ≥ minDays ngày.
 export const needsAttention = (t, todayStr, minDays = NUDGE_AFTER_DAYS) =>

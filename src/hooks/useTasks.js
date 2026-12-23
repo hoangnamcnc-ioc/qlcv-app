@@ -1,16 +1,21 @@
 import { useState, useMemo } from "react";
 import { supabase } from "../supabase";
 import { isDailyRecurring } from "../taskNudge";
-import { DEPTS, FULL_ACCESS, RATING, LATE_REASONS, STATUS_ORDER } from "../constants";
+import { DEPTS, RATING, LATE_REASONS, STATUS_ORDER } from "../constants";
 import { todayStr, nowStr, parseNowStr, getStatus, isCompletedStatus, isLateStatus, parseJSON } from "../helpers";
 import { askConfirm } from "../dialog";
+import { canJudge, isRoutedApprover } from "../approvalRules";
+import { writeTolerant } from "../dbTolerant";
+import { w } from "../scoring";
+
+const same = t => t;
 
 const PAGE_SIZE = 20;
 
 // Toàn bộ logic nghiệp vụ của "Nhiệm vụ": phân quyền, CRUD, luồng yêu cầu/duyệt hoàn thành,
 // lọc/phân trang, và các danh sách phái sinh dùng cho thông báo.
 // Tách khỏi App.jsx để component chính không phải ôm hết state + xử lý của module này.
-export default function useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations }) {
+export default function useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations, users, decorate = same }) {
   // ── Phân quyền ──
   // Nhân viên NAY được XEM toàn bộ việc của phòng mình (chỉ xem — sửa/cập nhật/duyệt vẫn giới hạn theo quyền
   // riêng ở canEditTask/canUpdateProgress/canApprove). Cộng tác viên khác phòng vẫn thấy việc mình phối hợp.
@@ -34,24 +39,32 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   // Yêu cầu hoàn thành: CHỈ người chủ trì (t.eid) + quản lý — KHÔNG tính người phối hợp, vì hoàn thành là
   // chốt kết quả của cả nhiệm vụ, phải do người chịu trách nhiệm chính quyết định (đồng bộ với canProposeExtension).
   const canRequestCompletion = useMemo(() => (t) => canEditTask(t) || currentUser?.employee_id === t.eid, [canEditTask, currentUser]);
+  // Không ai tự duyệt/chấm việc của mình; việc của Phó → Trưởng/BGĐ, việc của Trưởng → BGĐ (approvalRules.js).
+  const judge = t => canJudge(currentUser, getEmp(t.eid));
+  const routedToMe = t => isRoutedApprover({ user: currentUser, userDept, task: t, assignee: getEmp(t.eid), assigner: (users || []).find(u => u.id === t.created_by_id), employees });
   const canRate = (t) => { const st = t.status || getStatus(t); if (st === "completed_late") return false; if (!t.completed && st !== "completed") return false;
+    if (!judge(t)) return false;
+    if (routedToMe(t)) return true;
     // Việc nhân viên TỰ TẠO: người tạo (nhân viên) KHÔNG được tự chấm điểm mình — chỉ Trưởng/Phó phòng (hoặc BGĐ) chấm.
     if (t.self_created) return isDeptManagerOf(t) || ["admin", "director"].includes(currentUser.role);
-    if (t.created_by_id) { if (currentUser.id === t.created_by_id) return true; if (t.forwarded_by && t.forwarded_by === currentUser.full_name) return true; return FULL_ACCESS.includes(currentUser.role) && false; } return canCreate; };
+    if (t.created_by_id) { if (currentUser.id === t.created_by_id) return true; return isForwarder(t); } return canCreate; };
   // Đúng người đã giao việc (hoặc người đã chuyển tiếp gần nhất) — dùng để quyết định AI ĐƯỢC CHỦ ĐỘNG BÁO,
   // không tính Admin/BGĐ vào đây để tránh mọi BGĐ đều nhận thông báo của tất cả nhiệm vụ trong hệ thống.
-  const isAssigner = (t) => { if (!currentUser) return false; if (t.self_created) return false; /* việc tự tạo do TP/PP duyệt, không phải người tạo */ if (t.created_by_id === currentUser.id) return true; if (t.forwarded_by && t.forwarded_by === currentUser.full_name) return true; return false; };
+  // Người chuyển tiếp nhận theo MÃ tài khoản (SQL 54); dữ liệu cũ chưa có mã thì tạm theo họ tên.
+  const isForwarder = t => !!t.forwarded_by && (t.forwarded_by_id ? t.forwarded_by_id === currentUser.id : t.forwarded_by === currentUser.full_name);
+  const isGiver = t => !!currentUser && !t.self_created /* việc tự tạo do TP/PP duyệt, không phải người tạo */ && (t.created_by_id === currentUser.id || isForwarder(t));
+  const isAssigner = t => isGiver(t) && judge(t);
   // Ủy quyền duyệt: Trưởng phòng vắng mặt có thể ủy quyền cho Phó phòng duyệt thay trong 1 khoảng ngày cụ thể.
   // Chỉ áp dụng theo created_by_id (người giao gốc) — không tính chuyển tiếp (forwarded_by) vì đó lưu dạng tên,
   // không có id để đối chiếu ủy quyền một cách chắc chắn.
-  const isDelegatedApprover = (t) => { if (!currentUser || !t.created_by_id) return false; const now = todayStr; return (delegations || []).some(d => !d.revoked && d.delegate_id === currentUser.id && d.delegator_id === t.created_by_id && d.start_date <= now && d.end_date >= now); };
+  const isDelegatedApprover = (t) => { if (!currentUser || !t.created_by_id || !judge(t)) return false; const now = todayStr; return (delegations || []).some(d => !d.revoked && d.delegate_id === currentUser.id && d.delegator_id === t.created_by_id && d.start_date <= now && d.end_date >= now); };
   // Duyệt hoàn thành: đúng người đã giao việc, hoặc người đang được ủy quyền duyệt thay, mới được duyệt & nhận xét —
   // Admin/BGĐ vẫn giữ quyền duyệt thay (nút bấm) để tránh việc bị kẹt khi người giao việc vắng mặt,
   // nhưng KHÔNG được chủ động báo qua chuông/popup đăng nhập (xem isAssigner ở trên).
   // Riêng nhiệm vụ tự sinh từ mẫu định kỳ (t.template_id): TP/PTP của PHÒNG NGƯỜI THỰC HIỆN luôn duyệt được,
   // bất kể ai đứng tên tạo mẫu — vì đây là việc thường quy của phòng, TP/PTP quản lý người đó phải chốt được.
   const isDeptManagerOf = (t) => !!currentUser && ["manager", "deputy_manager", "manager_hcth"].includes(currentUser.role) && t.dept === userDept;
-  const canApprove = (t) => { if (!currentUser) return false; if (["admin", "director"].includes(currentUser.role)) return true; if (isAssigner(t)) return true; if ((t.template_id || t.self_created) && isDeptManagerOf(t)) return true; return isDelegatedApprover(t); };
+  const canApprove = (t) => { if (!currentUser) return false; if (["admin", "director"].includes(currentUser.role)) return true; if (isAssigner(t) || routedToMe(t)) return true; if ((t.template_id || t.self_created) && isDeptManagerOf(t) && judge(t)) return true; return isDelegatedApprover(t); };
   const canForward = (t) => { if (!currentUser) return false; if (t.completed || isCompletedStatus(t.status)) return false; return ["manager", "deputy_manager", "manager_hcth"].includes(currentUser.role) && t.dept === userDept; };
   const canSetLateReason = (t) => isLateStatus(t.status) && (currentUser?.employee_id === t.eid || parseJSON(t.collab_eids, []).includes(currentUser?.employee_id) || canCreate);
   // Đề xuất gia hạn deadline: chỉ đúng người được giao chính (không tính người phối hợp) mới đề xuất được,
@@ -62,7 +75,9 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   const canEditOwnSelfTask = (t) => !!currentUser && currentUser.role === "staff" && t.self_created && t.eid === currentUser.employee_id && !t.completed && !t.completion_requested;
 
   // ── CRUD ──
-  const addTask = async data => { setSaving(true); const selfCreated = !canCreate; const h = [{ action: selfCreated ? "Nhân viên tự tạo việc (chờ Trưởng phòng duyệt)" : "Tạo nhiệm vụ", by: currentUser.full_name, at: nowStr() }]; const t = { ...data, id: `t${Date.now()}`, completed: data.progress === 100, created: todayStr, created_by_id: currentUser.id, created_by_name: currentUser.full_name, self_created: selfCreated, pending_create: selfCreated, forwarded_by: "", deleted: false, history: JSON.stringify(h), rating: "", rating_note: "", rated_by: "", rated_at: "", late_reason: "", late_note: "" }; const { error } = await supabase.from("tasks").insert(t); if (!error) { setTasks(p => [t, ...p]); showToast(selfCreated ? "Đã gửi — chờ Trưởng phòng duyệt việc bạn tự tạo" : "Đã tạo nhiệm vụ"); } else { console.error("Lỗi tạo nhiệm vụ:", error); showToast("Lỗi: " + (error.message || "không tạo được"), "error"); } setSaving(false); return error ? null : t; };
+  const addTask = async data => { setSaving(true); const selfCreated = !canCreate; const h = [{ action: selfCreated ? "Nhân viên tự tạo việc (chờ Trưởng phòng duyệt)" : "Tạo nhiệm vụ", by: currentUser.full_name, at: nowStr() }]; // Nhập sẵn 100%: chỉ hoàn thành ngay khi người tạo có quyền duyệt người thực hiện; còn lại chuyển sang chờ duyệt.
+    const full = data.progress === 100, done = full && !selfCreated && canJudge(currentUser, getEmp(data.eid));
+    const t = { ...data, id: `t${Date.now()}`, completed: done, ...(done ? { completed_at: new Date().toISOString() } : full ? { completion_requested: true, requested_by: currentUser.full_name, requested_at: nowStr() } : {}), created: todayStr, created_by_id: currentUser.id, created_by_name: currentUser.full_name, self_created: selfCreated, pending_create: selfCreated, forwarded_by: "", deleted: false, history: JSON.stringify(h), rating: "", rating_note: "", rated_by: "", rated_at: "", late_reason: "", late_note: "" }; const { error } = await supabase.from("tasks").insert(t); if (!error) { setTasks(p => [t, ...p]); showToast(selfCreated ? "Đã gửi — chờ Trưởng phòng duyệt việc bạn tự tạo" : "Đã tạo nhiệm vụ"); } else { console.error("Lỗi tạo nhiệm vụ:", error); showToast("Lỗi: " + (error.message || "không tạo được"), "error"); } setSaving(false); return error ? null : t; };
   // Trưởng/Phó phòng (hoặc BGĐ) duyệt việc nhân viên tự tạo -> việc mới chính thức được ghi nhận (tính vào báo cáo).
   const approveCreateTask = async id => { const task = tasks.find(t => t.id === id); if (!task) return; const h = parseJSON(task.history, []); h.push({ action: "Duyệt việc nhân viên tự tạo", by: currentUser.full_name, at: nowStr() }); const { error } = await supabase.from("tasks").update({ pending_create: false, history: JSON.stringify(h) }).eq("id", id); if (!error) { setTasks(p => p.map(t => t.id === id ? { ...t, pending_create: false, history: JSON.stringify(h) } : t)); setModal(null); showToast("Đã duyệt — việc được chính thức ghi nhận"); } else showToast("Lỗi: " + (error.message || ""), "error"); };
   // Từ chối việc nhân viên tự tạo: BẮT BUỘC nhập lý do (≥5 ký tự). KHÔNG xóa vào thùng rác mà GIỮ LẠI
@@ -86,15 +101,17 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
 
   const [forwardModal, setForwardModal] = useState(null);
   const [forwardEid, setForwardEid] = useState("");
-  const forwardTask = async () => { if (!forwardModal || !forwardEid) return; setSaving(true); const task = forwardModal; const newEmp = getEmp(forwardEid); const oldEmp = getEmp(task.eid); const h = parseJSON(task.history, []); h.push({ action: `Chuyển tiếp cho ${newEmp?.name || "?"} thực hiện (phụ trách: ${oldEmp?.name || currentUser.full_name})`, by: currentUser.full_name, at: nowStr() });
-    const collab = parseJSON(task.collab_eids, []); if (task.eid && !collab.includes(task.eid)) collab.push(task.eid); const newCollab = collab.filter(id => id !== forwardEid);
-    const updates = { eid: forwardEid, collab_eids: JSON.stringify(newCollab), forwarded_by: currentUser.full_name, history: JSON.stringify(h) };
-    const { error } = await supabase.from("tasks").update(updates).eq("id", task.id); if (!error) { setTasks(p => p.map(t => t.id === task.id ? { ...t, ...updates } : t)); showToast(`Đã chuyển tiếp cho ${newEmp?.name}`); setForwardModal(null); setForwardEid(""); } else { showToast("Lỗi: " + (error.message || "không chuyển được"), "error"); } setSaving(false); };
+  const forwardTask = async () => { if (!forwardModal || !forwardEid) return; const task = forwardModal; const newEmp = getEmp(forwardEid); const oldEmp = getEmp(task.eid);
+    const keepOld = !!task.eid && task.eid !== forwardEid && await askConfirm(`${oldEmp?.name || "Người phụ trách cũ"} có tiếp tục PHỐI HỢP việc này không?\n\nNếu có, người này được tính ½ khối lượng khi việc hoàn thành. Nếu chỉ bàn giao và không làm tiếp, chọn "Không".`, { okText: "Có, giữ phối hợp", cancelText: "Không" });
+    setSaving(true); const h = parseJSON(task.history, []); h.push({ action: `Chuyển tiếp cho ${newEmp?.name || "?"} thực hiện (phụ trách: ${oldEmp?.name || currentUser.full_name})`, by: currentUser.full_name, at: nowStr() });
+    const collab = parseJSON(task.collab_eids, []); if (keepOld && !collab.includes(task.eid)) collab.push(task.eid); const newCollab = collab.filter(id => id !== forwardEid);
+    const updates = { eid: forwardEid, collab_eids: JSON.stringify(newCollab), forwarded_by: currentUser.full_name, forwarded_by_id: currentUser.id, history: JSON.stringify(h) };
+    const { error } = await writeTolerant(r => supabase.from("tasks").update(r).eq("id", task.id), updates); if (!error) { setTasks(p => p.map(t => t.id === task.id ? { ...t, ...updates } : t)); showToast(`Đã chuyển tiếp cho ${newEmp?.name}`); setForwardModal(null); setForwardEid(""); } else { showToast("Lỗi: " + (error.message || "không chuyển được"), "error"); } setSaving(false); };
 
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const deleteTaskFn = async id => { setSaving(true); const task = tasks.find(t => t.id === id); const h = task ? parseJSON(task.history, []) : []; h.push({ action: "Xóa nhiệm vụ", by: currentUser.full_name, at: nowStr() }); const { error } = await supabase.from("tasks").update({ deleted: true, history: JSON.stringify(h) }).eq("id", id); if (error) { showToast("Lỗi: " + (error.message || "không xóa được"), "error"); setSaving(false); return; } setTasks(p => p.map(t => t.id === id ? { ...t, deleted: true } : t)); setModal(null); setSaving(false); showToast("Đã chuyển vào thùng rác"); };
-  const restoreTaskFn = async id => { setSaving(true); await supabase.from("tasks").update({ deleted: false }).eq("id", id); setTasks(p => p.map(t => t.id === id ? { ...t, deleted: false } : t)); setSaving(false); showToast("Đã khôi phục"); };
-  const purgeTaskFn = async id => { setSaving(true); await supabase.from("tasks").delete().eq("id", id); setTasks(p => p.filter(t => t.id !== id)); setSaving(false); showToast("Đã xóa vĩnh viễn"); };
+  const restoreTaskFn = async id => { setSaving(true); const { error } = await supabase.from("tasks").update({ deleted: false }).eq("id", id); if (error) { showToast("Chưa khôi phục được: " + (error.message || ""), "error"); setSaving(false); return; } setTasks(p => p.map(t => t.id === id ? { ...t, deleted: false } : t)); setSaving(false); showToast("Đã khôi phục"); };
+  const purgeTaskFn = async id => { setSaving(true); const { error } = await supabase.from("tasks").delete().eq("id", id); if (error) { showToast("Chưa xóa được: " + (error.message || ""), "error"); setSaving(false); return; } setTasks(p => p.filter(t => t.id !== id)); setSaving(false); showToast("Đã xóa vĩnh viễn"); };
 
   // ── Yêu cầu hoàn thành → Chờ duyệt → Duyệt & đánh giá (TP/PP/BGĐ) ──
   const isSuspiciousCompletion = t => { if ((t.progress || 0) >= 80) return false; const dl = new Date(t.deadline); dl.setHours(23, 59, 59, 999); const hoursLeft = (dl - new Date()) / 3600000; return hoursLeft >= 0 && hoursLeft <= 24; };
@@ -107,11 +124,17 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   // TaskModal đóng modal chi tiết ngay sau khi gọi hàm này; nếu không phân biệt được thành công/bị
   // chặn, modal sẽ tự đóng cả khi bị chặn (VD: quá hạn chưa có lý do trễ), làm mất luôn ô chọn lý do
   // vừa được mở ra để nhân viên điền — nhìn như bấm nút không có tác dụng gì.
+  // Bỏ hoàn thành: hỏi rõ là LÀM LẠI (trừ điểm chất lượng) hay chỉ bấm nhầm (không trừ).
+  const undoDone = async t => {
+    if (!await askConfirm("Bỏ trạng thái hoàn thành của nhiệm vụ này? Đánh giá hiện tại sẽ bị xóa.")) return;
+    const redo = "rework_count" in t && await askConfirm("Vì sao bỏ hoàn thành?\n\n• Kết quả chưa đạt, phải làm lại: trừ điểm chất lượng KPI.\n• Bấm nhầm hoặc cần sửa thông tin: không trừ.", { okText: "Phải làm lại (trừ KPI)", cancelText: "Bấm nhầm (không trừ)" });
+    await updateTask(t.id, { completed: false, completion_requested: false, ...(redo ? { rework_count: (t.rework_count || 0) + 1 } : {}), progress: t.progress >= 100 ? 90 : t.progress, completed_at: null, rating: "", rating_note: "", rated_by: "", rated_at: "", completion_note: "", suspicious_completion: false }, redo ? "Bỏ hoàn thành — yêu cầu làm lại" : "Bỏ hoàn thành (bấm nhầm/sửa thông tin, không tính làm lại)");
+  };
   const toggleDone = t => {
     const st = t.status || getStatus(t);
     if (t.completed) {
       if (!canEditTask(t)) { showToast("Chỉ Trưởng phòng/Phó phòng/Ban Giám đốc mới được bỏ hoàn thành", "error"); return false; }
-      updateTask(t.id, { completed: false, completion_requested: false, ...("rework_count" in t ? { rework_count: (t.rework_count || 0) + 1 } : {}), progress: t.progress >= 100 ? 90 : t.progress, completed_at: null, rating: "", rating_note: "", rated_by: "", rated_at: "", completion_note: "", suspicious_completion: false }, "Bỏ hoàn thành");
+      undoDone(t);
       return true;
     }
     if (t.completion_requested) { showToast("Nhiệm vụ đang chờ duyệt hoàn thành", "error"); return false; }
@@ -138,7 +161,8 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   const confirmCompletion = async (task) => {
     if (!completionNote || completionNote.trim().length < 20) { showToast("Vui lòng mô tả kết quả (ít nhất 20 ký tự)", "error"); return; }
     const suspicious = isSuspiciousCompletion(task);
-    await updateTask(task.id, { completion_requested: true, requested_by: currentUser.full_name, requested_at: nowStr(), progress: 100, completion_note: completionNote.trim(), suspicious_completion: suspicious, attachments: JSON.stringify(completionFiles) }, `Yêu cầu duyệt hoàn thành: "${completionNote.trim().slice(0, 50)}"`);
+    const ok = await updateTask(task.id, { completion_requested: true, requested_by: currentUser.full_name, requested_at: nowStr(), progress: 100, completion_note: completionNote.trim(), suspicious_completion: suspicious, attachments: JSON.stringify(completionFiles) }, `Yêu cầu duyệt hoàn thành: "${completionNote.trim().slice(0, 50)}"`);
+    if (!ok) return; // lỗi đã báo, giữ nguyên hộp để gửi lại
     showToast(suspicious ? "⚠️ Yêu cầu hoàn thành đột ngột — trưởng phòng sẽ thấy cảnh báo" : "Đã gửi yêu cầu duyệt hoàn thành", "success");
     setCompletionNoteModal(null); setCompletionNote(""); setCompletionFiles([]);
   };
@@ -151,14 +175,16 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     if (!approveRating) { showToast("Vui lòng chọn mức đánh giá", "error"); return; }
     if (["tb", "kem"].includes(approveRating) && approveNote.trim().length < 10) { showToast("Đánh giá Trung bình/Kém cần ghi rõ nhận xét (ít nhất 10 ký tự) để nhân viên biết cần cải thiện gì", "error"); return; }
     const task = approveModal;
-    await updateTask(task.id, { completed: true, completion_requested: false, completed_at: task.completed_at || new Date().toISOString(), rating: approveRating, rating_note: approveNote, rated_by: currentUser.full_name, rated_at: nowStr() }, `Duyệt hoàn thành & đánh giá: ${RATING[approveRating]?.label}`);
+    if (!canApprove(task)) { showToast("Bạn không được tự duyệt việc này — cần cấp trên duyệt", "error"); return; }
+    const ok = await updateTask(task.id, { completed: true, completion_requested: false, completed_at: task.completed_at || new Date().toISOString(), rating: approveRating, rating_note: approveNote, rated_by: currentUser.full_name, rated_at: nowStr() }, `Duyệt hoàn thành & đánh giá: ${RATING[approveRating]?.label}`);
+    if (!ok) return;
     showToast("Đã duyệt hoàn thành nhiệm vụ");
     setApproveModal(null); setApproveRating(""); setApproveNote("");
   };
   const rejectCompletionRequest = async (task) => {
     if (!await askConfirm("Từ chối yêu cầu hoàn thành và trả nhiệm vụ về cho người thực hiện làm lại?")) return;
-    await updateTask(task.id, { completion_requested: false, ...("rework_count" in task ? { rework_count: (task.rework_count || 0) + 1 } : {}) }, "Từ chối yêu cầu hoàn thành, yêu cầu làm lại");
-    showToast("Đã từ chối, nhiệm vụ trở lại trạng thái thực hiện");
+    const ok = await updateTask(task.id, { completion_requested: false, ...("rework_count" in task ? { rework_count: (task.rework_count || 0) + 1 } : {}) }, "Từ chối yêu cầu hoàn thành, yêu cầu làm lại");
+    if (ok) showToast("Đã từ chối, nhiệm vụ trở lại trạng thái thực hiện");
   };
 
   // ── Nhắc duyệt: người yêu cầu có thể nhắc nếu treo quá lâu, giới hạn 1 lần/4 giờ để tránh làm phiền ──
@@ -192,7 +218,8 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     const task = extRequestModal;
     if (!extProposedDate || extProposedDate <= task.deadline) { showToast("Ngày đề xuất phải muộn hơn hạn chót hiện tại", "error"); return; }
     if (extReason.trim().length < 5) { showToast("Vui lòng nêu rõ lý do xin gia hạn", "error"); return; }
-    await updateTask(task.id, { ext_proposed: extProposedDate, ext_reason: extReason.trim(), ext_requested_by: currentUser.full_name, ext_requested_at: nowStr() }, `Đề xuất gia hạn đến ${extProposedDate}: "${extReason.trim().slice(0, 60)}"`);
+    const ok = await updateTask(task.id, { ext_proposed: extProposedDate, ext_reason: extReason.trim(), ext_requested_by: currentUser.full_name, ext_requested_at: nowStr() }, `Đề xuất gia hạn đến ${extProposedDate}: "${extReason.trim().slice(0, 60)}"`);
+    if (!ok) return;
     showToast("Đã gửi đề xuất gia hạn tới người giao việc");
     setExtRequestModal(null); setExtProposedDate(""); setExtReason("");
   };
@@ -208,7 +235,7 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     const clear = { ext_proposed: null, ext_reason: null, ext_requested_by: null, ext_requested_at: null };
     if (extDecideModal.mode === "reject") {
       if (extDecideNote.trim().length < 5) { showToast("Vui lòng nêu rõ lý do từ chối", "error"); return; }
-      await updateTask(task.id, clear, `Từ chối gia hạn (đề xuất ${task.ext_proposed}): "${extDecideNote.trim().slice(0, 80)}"`);
+      if (!await updateTask(task.id, clear, `Từ chối gia hạn (đề xuất ${task.ext_proposed}): "${extDecideNote.trim().slice(0, 80)}"`)) return;
       showToast("Đã từ chối đề xuất gia hạn");
     } else {
       if (!extDecideDate) { showToast("Vui lòng chọn ngày duyệt", "error"); return; }
@@ -216,7 +243,7 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
       const shorter = extDecideDate !== task.ext_proposed;
       if (shorter && extDecideNote.trim().length < 5) { showToast("Bạn chọn ngày ngắn hơn đề xuất, vui lòng nêu rõ lý do", "error"); return; }
       const label = shorter ? `Duyệt gia hạn rút ngắn còn ${extDecideDate} (đề xuất ${task.ext_proposed}): "${extDecideNote.trim().slice(0, 80)}"` : `Duyệt gia hạn đến ${extDecideDate}`;
-      await updateTask(task.id, { deadline: extDecideDate, ...clear }, label);
+      if (!await updateTask(task.id, { deadline: extDecideDate, ...clear }, label)) return;
       showToast("Đã duyệt gia hạn");
     }
     setExtDecideModal(null); setExtDecideDate(""); setExtDecideNote("");
@@ -224,8 +251,8 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
 
   const [ratingNote, setRatingNote] = useState("");
   const [lateNote, setLateNote] = useState("");
-  const rateTask = async (id, rating) => { if (["tb", "kem"].includes(rating) && ratingNote.trim().length < 10) { showToast("Đánh giá Trung bình/Kém cần ghi rõ nhận xét (ít nhất 10 ký tự) để nhân viên biết cần cải thiện gì", "error"); return; } const up = { rating, rating_note: ratingNote, rated_by: currentUser.full_name, rated_at: nowStr() }; await updateTask(id, up, `Đánh giá: ${RATING[rating]?.label}`); setModal(m => m ? { ...m, ...up } : m); setRatingNote(""); };
-  const setLateReasonFn = async (id, reason) => { const up = { late_reason: reason, late_note: lateNote }; await updateTask(id, up, `Nguyên nhân trễ: ${LATE_REASONS.find(r => r.value === reason)?.label || reason}`); setModal(m => m ? { ...m, ...up } : m); setLateNote(""); };
+  const rateTask = async (id, rating) => { if (["tb", "kem"].includes(rating) && ratingNote.trim().length < 10) { showToast("Đánh giá Trung bình/Kém cần ghi rõ nhận xét (ít nhất 10 ký tự) để nhân viên biết cần cải thiện gì", "error"); return; } const up = { rating, rating_note: ratingNote, rated_by: currentUser.full_name, rated_at: nowStr() }; if (!await updateTask(id, up, `Đánh giá: ${RATING[rating]?.label}`)) return; setModal(m => m ? { ...m, ...up } : m); setRatingNote(""); };
+  const setLateReasonFn = async (id, reason) => { const up = { late_reason: reason, late_note: lateNote }; if (!await updateTask(id, up, `Nguyên nhân trễ: ${LATE_REASONS.find(r => r.value === reason)?.label || reason}`)) return; setModal(m => m ? { ...m, ...up } : m); setLateNote(""); };
   // Checklist con trong 1 nhiệm vụ: mỗi mục { text, done }. Tick/bỏ tick tự cập nhật % tiến độ = done/total.
   // Người chủ trì, người phối hợp và quản lý đều sửa được (như cập nhật tiến độ). Không tự chuyển "hoàn thành".
   const updateChecklist = async (task, list) => {
@@ -239,15 +266,15 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   };
 
   // Miễn phạt trễ khách quan (TP/PP/BGĐ): việc trễ vì lý do ngoài tầm kiểm soát → không trừ điểm phạt khi chấm.
-  const toggleLateExcused = async (t) => { const next = !t.late_excused; const up = { late_excused: next }; const ok = await updateTask(t.id, up, next ? "Miễn phạt trễ (lý do khách quan)" : "Bỏ miễn phạt trễ"); if (ok) { setModal(m => (m && m.id === t.id) ? { ...m, ...up } : m); showToast(next ? "Đã miễn phạt trễ — việc này coi như đúng hạn khi tính điểm" : "Đã bỏ miễn phạt trễ"); } };
+  const toggleLateExcused = async (t) => { if (!judge(t)) { showToast("Không được tự miễn phạt trễ cho việc của mình — cần cấp trên quyết định", "error"); return; } const next = !t.late_excused; const up = { late_excused: next }; const ok = await updateTask(t.id, up, next ? "Miễn phạt trễ (lý do khách quan)" : "Bỏ miễn phạt trễ"); if (ok) { setModal(m => (m && m.id === t.id) ? { ...m, ...up } : m); showToast(next ? "Đã miễn phạt trễ — việc này coi như đúng hạn khi tính điểm" : "Đã bỏ miễn phạt trễ"); } };
 
   // ── Danh sách phái sinh: hiển thị, lọc, phân trang ──
   const visibleTasks = useMemo(() => (tasks || []).filter(t => !t.deleted && canSeeTask(t)), [tasks, canSeeTask]);
   const trashedTasks = useMemo(() => (tasks || []).filter(t => t.deleted && canSeeTask(t)), [tasks, canSeeTask]);
   // Việc nhân viên tự tạo còn CHỜ TP DUYỆT (pending_create) chưa phải việc chính thức -> tách riêng,
   // không tính vào danh sách/thống kê/chấm điểm cho tới khi được duyệt.
-  const computedAll = useMemo(() => visibleTasks.filter(t => !t.pending_create && !t.create_rejected).map(t => ({ ...t, status: getStatus(t) })), [visibleTasks]);
-  const pendingCreateTasks = useMemo(() => visibleTasks.filter(t => t.pending_create), [visibleTasks]);
+  const computedAll = useMemo(() => visibleTasks.filter(t => !t.pending_create && !t.create_rejected).map(t => ({ ...decorate(t), status: getStatus(t) })), [visibleTasks, decorate]);
+  const pendingCreateTasks = useMemo(() => visibleTasks.filter(t => t.pending_create).map(decorate), [visibleTasks, decorate]);
   // BẰNG CHỨNG: việc nhân viên tự tạo đã bị lãnh đạo phòng TỪ CHỐI (giữ lại, không xóa). Phạm vi hiển thị
   // theo canSeeTask (nhân viên thấy việc của mình, quản lý thấy cả phòng, BGĐ thấy tất cả).
   const rejectedCreateTasks = useMemo(() => visibleTasks.filter(t => t.create_rejected).sort((a, b) => (b.create_rejected_at || "").localeCompare(a.create_rejected_at || "")), [visibleTasks]);
@@ -273,15 +300,14 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   // KHÔNG áp bộ lọc ngày của Dashboard/Nhiệm vụ: nếu lọc, điểm KPI, phiếu xếp loại và chốt sổ sẽ sai.
   // KHÔNG dùng cho các danh sách thao tác — chúng vẫn giới hạn theo quyền qua "computed".
   const computedGlobal = useMemo(() => {
-    return (tasks || []).filter(t => !t.deleted && !t.pending_create && !t.create_rejected).map(t => ({ ...t, status: getStatus(t) }));
-  }, [tasks]);
+    return (tasks || []).filter(t => !t.deleted && !t.pending_create && !t.create_rejected).map(t => ({ ...decorate(t), status: getStatus(t) }));
+  }, [tasks, decorate]);
 
   const stats = useMemo(() => { const s = computed.reduce((a, t) => { a.total += 1; a[t.status] = (a[t.status] || 0) + 1; return a; }, { total: 0, on_time: 0, nearly_due: 0, overdue: 0, pending_approval: 0, completed_late: 0, completed: 0, pending_create: 0 }); s.pending_create = pendingCreateTasks.length; return s; }, [computed, pendingCreateTasks]);
-  // Cùng các chỉ số trên nhưng tính theo TRỌNG SỐ quy đổi (nhiệm vụ định kỳ: ngày 0.25 … năm 3;
-  // nhiệm vụ thường = 1) để hiển thị song song với số đầu việc, tránh hiểu nhầm khối lượng.
+  // Cùng các chỉ số trên nhưng tính theo hệ số quy đổi trong Bảng KPI (việc chưa gắn sản phẩm = 0).
   const statsW = useMemo(() => {
-    const r = computed.reduce((a, t) => { const wt = t.weight ?? 1; a.total += wt; a[t.status] = (a[t.status] || 0) + wt; return a; }, { total: 0, on_time: 0, nearly_due: 0, overdue: 0, pending_approval: 0, completed_late: 0, completed: 0, pending_create: 0 });
-    r.pending_create = pendingCreateTasks.reduce((s, t) => s + (t.weight ?? 1), 0);
+    const r = computed.reduce((a, t) => { const wt = w(t); a.total += wt; a[t.status] = (a[t.status] || 0) + wt; return a; }, { total: 0, on_time: 0, nearly_due: 0, overdue: 0, pending_approval: 0, completed_late: 0, completed: 0, pending_create: 0 });
+    r.pending_create = pendingCreateTasks.reduce((s, t) => s + w(t), 0);
     Object.keys(r).forEach(k => { r[k] = Math.round(r[k] * 100) / 100; });
     return r;
   }, [computed, pendingCreateTasks]);
@@ -298,7 +324,7 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   const setShowDaily = v => { setShowDailyState(v); try { localStorage.setItem("qlcv_show_daily", v ? "1" : "0"); } catch { } };
   const dailyCount = useMemo(() => computed.filter(isDailyRecurring).length, [computed]);
   const [page, setPage] = useState(1);
-  const filtered = useMemo(() => { const f = computed.filter(t => { if (!showDaily && isDailyRecurring(t)) return false; if (fStatus !== "all" && t.status !== fStatus) return false; if (fDept !== "all" && t.dept !== fDept) return false; if (fEid !== "all" && t.eid !== fEid) return false; if (fAssignedByMe && !isAssigner(t)) return false; if (search) { const q = search.toLowerCase(); const empName = (getEmp(t.eid)?.name || "").toLowerCase(); const hit = t.title.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q) || empName.includes(q); if (!hit) return false; } return true; }); if (fSort === "urgency") return [...f].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9)); if (fSort === "deadline_asc") return [...f].sort((a, b) => a.deadline.localeCompare(b.deadline)); if (fSort === "deadline_desc") return [...f].sort((a, b) => b.deadline.localeCompare(a.deadline)); if (fSort === "newest") return [...f].sort((a, b) => (b.created || "").localeCompare(a.created || "")); return f; }, [computed, fStatus, fDept, fEid, fAssignedByMe, search, fSort, showDaily]);
+  const filtered = useMemo(() => { const f = computed.filter(t => { if (!showDaily && isDailyRecurring(t)) return false; if (fStatus !== "all" && t.status !== fStatus) return false; if (fDept !== "all" && t.dept !== fDept) return false; if (fEid !== "all" && t.eid !== fEid) return false; if (fAssignedByMe && !isGiver(t)) return false; if (search) { const q = search.toLowerCase(); const empName = (getEmp(t.eid)?.name || "").toLowerCase(); const hit = t.title.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q) || empName.includes(q); if (!hit) return false; } return true; }); if (fSort === "urgency") return [...f].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9)); if (fSort === "deadline_asc") return [...f].sort((a, b) => a.deadline.localeCompare(b.deadline)); if (fSort === "deadline_desc") return [...f].sort((a, b) => b.deadline.localeCompare(a.deadline)); if (fSort === "newest") return [...f].sort((a, b) => (b.created || "").localeCompare(a.created || "")); return f; }, [computed, fStatus, fDept, fEid, fAssignedByMe, search, fSort, showDaily]);
   const totalPages = useMemo(() => Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)), [filtered]);
   const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
@@ -307,12 +333,12 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   // tránh bị dội thông báo hạn chót của đồng nghiệp.
   const notifications = useMemo(() => { const deptWide = canSeeAll || ["manager", "deputy_manager", "manager_hcth"].includes(currentUser?.role); return computedAll.filter(t => (t.status === "overdue" || t.status === "nearly_due") && (deptWide || t.eid === currentUser?.employee_id || parseJSON(t.collab_eids, []).includes(currentUser?.employee_id))).sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9)); }, [computedAll, currentUser, canSeeAll]);
   // Việc chờ chấm điểm: người giao (created_by_id) với việc thường; TP/PP với việc nhân viên tự tạo (self_created)
-  const unratedTasks = useMemo(() => computedAll.filter(t => t.status === "completed" && !t.rating && (t.self_created ? isDeptManagerOf(t) : t.created_by_id === currentUser?.id)), [computedAll, currentUser, userDept]);
+  const unratedTasks = useMemo(() => computedAll.filter(t => t.status === "completed" && !t.rating && (routedToMe(t) || (judge(t) && (t.self_created ? isDeptManagerOf(t) : t.created_by_id === currentUser?.id)))), [computedAll, currentUser, userDept, users, employees]);
   const suspiciousTasks = useMemo(() => canCreate ? computedAll.filter(t => t.suspicious_completion && !t.rating) : [], [computedAll, canCreate]);
   // Nhiệm vụ thường đang chờ CHÍNH người xem duyệt (để hiện trong 🔔 thông báo, khác với "myPendingApprovals" của Nhiệm vụ khác)
   // Việc nhân viên tự tạo → định tuyến sang Trưởng/Phó phòng duyệt (isDeptManagerOf), không phải người tạo.
-  const myPendingTaskApprovals = useMemo(() => computedAll.filter(t => t.status === "pending_approval" && (isAssigner(t) || (t.self_created && isDeptManagerOf(t)) || isDelegatedApprover(t))), [computedAll, currentUser, delegations, userDept]);
-  const myPendingExtRequests = useMemo(() => computedAll.filter(t => t.ext_proposed && (isAssigner(t) || (t.self_created && isDeptManagerOf(t)) || isDelegatedApprover(t))), [computedAll, currentUser, delegations, userDept]);
+  const myPendingTaskApprovals = useMemo(() => computedAll.filter(t => t.status === "pending_approval" && (isAssigner(t) || routedToMe(t) || (t.self_created && isDeptManagerOf(t) && judge(t)) || isDelegatedApprover(t))), [computedAll, currentUser, delegations, userDept, users, employees]);
+  const myPendingExtRequests = useMemo(() => computedAll.filter(t => t.ext_proposed && (isAssigner(t) || routedToMe(t) || (t.self_created && isDeptManagerOf(t) && judge(t)) || isDelegatedApprover(t))), [computedAll, currentUser, delegations, userDept, users, employees]);
 
   const seenKey = currentUser ? `qlcv_seen_${currentUser.username}` : null;
   const markSeen = () => {}; // giữ để tương thích chữ ký gọi cũ; trạng thái xem nay lưu ở viewed_at trên server

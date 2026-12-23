@@ -12,6 +12,8 @@ const PendingApprovalWarning = ({ t }) => {
   return <span title={`Đã yêu cầu duyệt ${days} ngày, chưa được xử lý`} style={{ background: "#fef2f2", color: "#b91c1c", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, border: "1px solid #fecaca" }}>⏳ Chờ duyệt {days} ngày</span>;
 };
 
+const NoProduct = () => <span title="Chưa gắn sản phẩm trong Bảng KPI nên chưa được tính điểm. Người quản lý bấm Sửa để gắn." style={{ fontSize: 10.5, background: "#fffbeb", color: "#92400e", border: "1px solid #fde68a", padding: "1px 6px", borderRadius: 8 }}>📚 Chưa gắn KPI</span>;
+
 export default function TaskList({
   isMobile, inp,
   search, setSearch,
@@ -84,6 +86,7 @@ export default function TaskList({
                   <PendingApprovalWarning t={t} />
                   <span style={{ background: DEPT_COLOR[t.dept] + "22", color: DEPT_COLOR[t.dept], fontSize: 11, padding: "2px 7px", borderRadius: 8 }}>{t.dept}</span>
                   <PChip p={t.prio} />
+                  {!(t.weight > 0) && <NoProduct />}
                   <span style={{ fontSize: 11, color: "#6b7280" }}>{getEmp(t.eid)?.name || "–"}</span>
                   {(t.forwarded_by || t.created_by_name) && <span title="Người giao việc" style={{ fontSize: 11, color: "#9333ea" }}>📤 {t.forwarded_by || t.created_by_name}</span>}
                   <span style={{ fontSize: 11, color: t.status === "overdue" ? "#b91c1c" : "#6b7280", fontWeight: t.status === "overdue" ? 600 : 400 }}>📅 {fmtDate(t.deadline)}</span>
@@ -92,7 +95,7 @@ export default function TaskList({
                     ? <span title={`Đã xem lúc ${t.viewed_at}`} style={{ fontSize: 11, background: "#dcfce7", color: "#15803d", padding: "2px 7px", borderRadius: 8 }}>👁️ Đã xem</span>
                     : <span style={{ fontSize: 11, background: "#fef2f2", color: "#b91c1c", padding: "2px 7px", borderRadius: 8 }}>🔴 Chưa xem</span>)}
                 </div>
-                {(t.template_id && t.weight === 0.25) ? (
+                {t.is_daily ? (
                   (!t.completed && !t.completion_requested && canUpdateProgress(t)) ? <button onClick={() => onCompleteRequest(t)} style={{ padding: "6px 12px", background: "#059669", color: "#fff", border: "none", borderRadius: 7, cursor: "pointer", fontSize: 12, fontWeight: 600 }}>✅ Đánh dấu đã làm</button> : null
                 ) : (
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -166,6 +169,7 @@ export default function TaskList({
                     <div onClick={() => { setModal(t); loadComments(t.id); }} style={{ fontWeight: 500, cursor: "pointer", whiteSpace: "normal", wordBreak: "break-word" }} onMouseEnter={e => e.target.style.color = "#4f46e5"} onMouseLeave={e => e.target.style.color = "#111"}>
                       {t.template_id && "🔄 "}{myNewTaskIds.has(t.id) && <span style={{ background: "#dc2626", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, marginRight: 5 }}>MỚI</span>}{t.title}
                     </div>
+                    {!(t.weight > 0) && <NoProduct />}
                   </td>
                   <td style={{ padding: "9px 12px" }}><span style={{ background: DEPT_COLOR[t.dept] + "22", color: DEPT_COLOR[t.dept], fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>{t.dept}</span></td>
                   <td style={{ padding: "9px 12px", color: "#6b7280", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -176,7 +180,7 @@ export default function TaskList({
                       : <div style={{ fontSize: 10, color: "#b91c1c", marginTop: 2 }}>🔴 Chưa xem</div>)}
                   </td>
                   <td style={{ padding: "9px 12px", position: "relative" }}>
-                    {(t.template_id && t.weight === 0.25) ? (
+                    {t.is_daily ? (
                       (!t.completed && !t.completion_requested && canUpdateProgress(t)) ? <button onClick={() => onCompleteRequest(t)} style={{ padding: "5px 10px", background: "#059669", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap" }}>✅ Đã làm</button> : <span style={{ fontSize: 11, color: "#9ca3af" }}>{t.completed ? "Hoàn thành" : t.completion_requested ? "Chờ duyệt" : "—"}</span>
                     ) : quickProgress === t.id ? (
                       <div style={{ position: "absolute", top: 4, left: 0, zIndex: 20, background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.12)", display: "flex", flexWrap: "wrap", gap: 4, width: 200 }}>

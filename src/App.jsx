@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
+﻿import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from "react";
 import { supabase } from "./supabase";
 import LOGO from "./logo.jpg";
 // Code-split: các view ít dùng chỉ tải khi mở (giảm dung lượng tải lần đầu)
@@ -16,10 +16,19 @@ import KpiNotice from "./components/KpiNotice";
 import { leaderTodos, isLeaderUser } from "./leaderTodos";
 import { DialogHost } from "./dialog";
 import { CatalogPicker, TaskKpiFields } from "./components/KpiCatalog";
-import { addKpiVersion, kpiCfgFor, freqWeightCfg, normalizeKpiGlobal, KPI_GLOBAL_DEFAULT } from "./kpiConfig";
+import { catalogMap, withCoef, hasCoef } from "./catalogCoef";
+import { canJudge, canVerifySupport, approverName } from "./approvalRules";
+import { writeTolerant, readAll } from "./dbTolerant";
+
+// Cột dùng để tính điểm; cột mới (SQL 54) chưa có thì đọc bản không có cột đó
+const PROJ_COLS="id,name,dept,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,locked,deadline,ext_proposed,ext_reason,ext_requested_by,ext_requested_at";
+const SUP_COLS="id,eid,collab_eids,difficulty,created,content,category,verified_by";
+const loadProjects=()=>readAll(c=>supabase.from("projects").select(c).order("id"),PROJ_COLS+",catalog_code",PROJ_COLS);
+const loadSupport=()=>readAll(c=>supabase.from("support_cases").select(c).eq("deleted",false).order("id"),SUP_COLS+",catalog_code",SUP_COLS);
+import { addKpiVersion, kpiCfgFor, normalizeKpiGlobal, KPI_GLOBAL_DEFAULT } from "./kpiConfig";
 import { setGradingGlobal } from "./constants";
 import { inGradingScope, DEPTS, DEPT_COLOR, deptLabel, isRankable, isAssignable, wasActiveIn, DEFAULT_DEPARTMENTS, setDepartments, ROLES_EMP, VI_MONTHS, VI_DAYS, ROLE_LABELS, FULL_ACCESS, CAN_CREATE, RATING, LATE_REASONS, FREQUENCIES, STATUS, PRIO } from "./constants";
-import { addDays, today, todayStr, nowStr, parseNowStr, getNextDate, getStatus, isCompletedStatus, parseJSON, getFileIcon, sanitizeFileName, fmtDate, pendingApprovalDays } from "./helpers";
+import { addDays, today, todayStr, toLocalYMD, nowStr, parseNowStr, getNextDate, getStatus, isCompletedStatus, parseJSON, getFileIcon, sanitizeFileName, fmtDate, pendingApprovalDays } from "./helpers";
 import { ProgressBar, RoleBadge, RatingBadge, Chip, PChip } from "./components/ui";
 import ErrorBoundary from "./components/ErrorBoundary";
 import useTasks from "./hooks/useTasks";
@@ -78,6 +87,7 @@ export default function App() {
   const [kpiGlobal,setKpiGlobal]=useState(KPI_GLOBAL_DEFAULT);
   // Điểm tiêu chí chung (3 lượt chấm) & danh mục sản phẩm chuẩn — SQL 49 (chưa chạy thì để rỗng, app vẫn chạy)
   const [kpiCommon,setKpiCommon]=useState([]);
+  const [recurringTemplates,setRecurringTemplates]=useState([]);
   const [kpiCatalog,setKpiCatalog]=useState([]);
   const [kpiLeave,setKpiLeave]=useState({}); // ngày nghỉ ngoài phép theo tháng: {"YYYY-MM":{eid:số ngày}}
   const saveKpiCommon=async(eid,year,month,round,scores)=>{
@@ -89,25 +99,28 @@ export default function App() {
   };
   const catalogColOk=(tasks||[]).some(t=>"catalog_code" in t); // cột catalog_code chỉ có sau khi chạy SQL 49
   const groupColOk=(tasks||[]).some(t=>"catalog_group" in t); // catalog_group/adhoc: sau khi chạy SQL 50
-  // Đề xuất sản phẩm mới: các việc có nhóm N nhưng chưa có sản phẩm chuẩn, gộp theo tên + phòng
+  // Việc CHƯA có sản phẩm trong Bảng KPI (chưa được tính điểm), gộp theo tên + phòng. Việc định kỳ gắn ở MẪU nên không liệt kê, trừ khi mẫu đã xóa/tạm dừng.
   const catalogProposals=useMemo(()=>{
     const m=new Map();
-    for(const t of (tasks||[])){if(t.deleted||t.template_id||!t.catalog_group||t.catalog_code)continue;
+    for(const t of (tasks||[])){if(t.deleted||(t.template_id&&recurringTemplates.some(x=>x.id===t.template_id&&(x.active||x.catalog_code)))||t.catalog_code||t.pending_create||t.create_rejected)continue;
+      const d=new Date(t.deadline);if(!inGradingScope(d.getFullYear(),d.getMonth()+1))continue;
       const title=(t.title||"").replace(/^\s*\[[^\]]*\]\s*/,"").trim();if(!title)continue;
-      const key=`${t.dept}|${title.toLowerCase()}`;const g=m.get(key)||{key,title,dept:t.dept,grp:t.catalog_group,coef:t.weight??2.4,count:0,ids:[]};g.count++;g.ids.push(t.id);m.set(key,g);}
-    return [...m.values()].sort((a,b)=>b.count-a.count);
-  },[tasks]);
-  const approveCatalogProposal=async(p,v)=>{
-    const prefix=p.dept==="HCTH"||p.dept==="QL-KTDL"||p.dept==="HT-NTS"?p.dept:"DM";const n=kpiCatalog.filter(c=>c.code.startsWith(prefix+"-")).length+1;
-    const code=`${prefix}-${String(n).padStart(3,"0")}`;
-    const item={code,name:v.name,output:null,grp:v.grp,points:Math.round(v.coef*5*100)/100,coef:v.coef,dept:p.dept,note:"Đề xuất từ việc ngoài danh mục — Giám đốc duyệt",active:true};
-    if(!await saveCatalogItem(item))return;
-    const{error}=await supabase.from("tasks").update({catalog_code:code,catalog_group:null,weight:v.coef}).in("id",p.ids);
-    if(error){showToast("Đã thêm vào danh mục nhưng chưa cập nhật được các việc: "+error.message,"error");return;}
-    setTasks(pr=>pr.map(t=>p.ids.includes(t.id)?{...t,catalog_code:code,catalog_group:null,weight:v.coef}:t));
-    showToast(`Đã thêm ${code} vào danh mục và gắn cho ${p.count} việc`);
+      const key=`${t.dept}|${title.toLowerCase()}`;const g=m.get(key)||{key,title,dept:t.dept,grp:null,count:0,ids:[]};g.grp=g.grp||t.catalog_group||null;g.count++;g.ids.push(t.id);m.set(key,g);}
+    return [...m.values()].sort((a,b)=>(b.grp?1:0)-(a.grp?1:0)||b.count-a.count);
+  },[tasks,kpiGlobal,recurringTemplates]); // eslint-disable-line react-hooks/exhaustive-deps
+  const patchTasksByIds=async(ids,patch)=>{for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);const{error}=await supabase.from("tasks").update(patch).in("id",part);if(error)return error;setTasks(pr=>pr.map(t=>part.includes(t.id)?{...t,...patch}:t));}return null;};
+  const attachCatalogProposal=async(p,item)=>{
+    const error=await patchTasksByIds(p.ids,{catalog_code:item.code,weight:item.coef,...(groupColOk?{catalog_group:null}:{})});
+    if(error){showToast("Chưa gắn được cho các việc: "+error.message,"error");return false;}
+    showToast(`Đã gắn ${item.code} (hệ số ${item.coef}) cho ${p.count} việc`);return true;
   };
-  const dismissCatalogProposal=async p=>{const{error}=await supabase.from("tasks").update({catalog_group:null}).in("id",p.ids);if(!error)setTasks(pr=>pr.map(t=>p.ids.includes(t.id)?{...t,catalog_group:null}:t));};
+  const approveCatalogProposal=async(p,v)=>{
+    const prefix=p.dept==="HCTH"||p.dept==="QL-KTDL"||p.dept==="HT-NTS"?p.dept:"DM";
+    let n=kpiCatalog.filter(c=>c.code.startsWith(prefix+"-")).length+1;const mk=()=>`${prefix}-${String(n).padStart(3,"0")}`;while(kpiCatalog.some(c=>c.code===mk()))n++; // không trùng mã đã có
+    const item={code:mk(),name:v.name,output:null,grp:v.grp,points:Math.round(v.coef*5*100)/100,coef:v.coef,dept:p.dept,note:"Bổ sung từ việc chưa có trong Bảng KPI — Giám đốc duyệt",active:true};
+    if(await saveCatalogItem(item))await attachCatalogProposal(p,item);
+  };
+  const dismissCatalogProposal=async p=>{const error=await patchTasksByIds(p.ids,{catalog_group:null});if(error)showToast("Chưa bỏ được đề nghị: "+error.message,"error");};
   const saveCatalogItem=async item=>{const{error}=await supabase.from("kpi_catalog").upsert(item);if(error){showToast("Lỗi lưu danh mục: "+error.message,"error");return false;}setKpiCatalog(p=>[...p.filter(r=>r.code!==item.code),item]);return true;};
   setGradingGlobal(kpiGlobal); // cập nhật mốc/ngưỡng xếp loại (hằng số dùng chung) ngay trong lúc render
   const kpiKey=JSON.stringify(kpiVersions)+JSON.stringify(kpiGlobal)+JSON.stringify(kpiCommon);
@@ -145,7 +158,6 @@ export default function App() {
   const [statFilter,setStatFilter]=useState(null);
   const [overloadPopup,setOverloadPopup]=useState(null);
   const [linkInput,setLinkInput]=useState({name:"",url:""});
-  const [recurringTemplates,setRecurringTemplates]=useState([]);
   const [projectsForScoring,setProjectsForScoring]=useState([]); // chỉ để tính điểm hiệu suất từ nhiệm vụ ngân sách đã nghiệm thu, không phải state đầy đủ của trang Investment
   const [supportCasesForScoring,setSupportCasesForScoring]=useState([]); // chỉ để tính điểm hiệu suất từ hỗ trợ người dùng, không phải state đầy đủ của trang Hỗ trợ ND
   const [docsForLog,setDocsForLog]=useState([]); // văn bản (rút gọn) chỉ để gộp vào Nhật ký toàn diện — chỉ nạp cho BGĐ/Admin
@@ -213,7 +225,7 @@ export default function App() {
   const availableDepts=useMemo(()=>canAssignAllDepts?DEPTS:userDept?[userDept]:DEPTS,[canAssignAllDepts,userDept]);
   const getEmp=id=>(employees||[]).find(e=>e.id===id);
   // Tên lãnh đạo phòng có thẩm quyền DUYỆT (Trưởng phòng; nếu không có thì Phó trưởng phòng).
-  const deptLeaderName=dept=>{const list=(employees||[]).filter(e=>e.dept===dept);const tp=list.find(e=>e.role==="Trưởng phòng");if(tp)return tp.name;const pp=list.find(e=>e.role==="Phó trưởng phòng");return pp?pp.name+" (Phó phòng)":"chưa có lãnh đạo phòng";};
+  const approverOf=t=>approverName(t,employees,users);
   // Chuyển 1 nhân sự sang phòng khác: ghi NHẬT KÝ (hr._audit) + tùy chọn chuyển luôn các việc ĐANG MỞ sang phòng mới.
   const transferEmployeeDept=async(empId,newDept,moveOpenTasks)=>{
     const emp=getEmp(empId); if(!emp||!newDept||emp.dept===newDept) return;
@@ -240,16 +252,17 @@ export default function App() {
   const toggleBulkSelected=id=>setBulkSelectedIds(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
   const confirmBulkHandoff=async()=>{
     if(!bulkToEid||bulkSelectedIds.length===0)return;
-    setBulkRunning(true);
     const newEmp=getEmp(bulkToEid);const oldEmp=getEmp(bulkFromEid);
+    const keepOld=await askConfirm(`${oldEmp?.name||"Người phụ trách cũ"} có tiếp tục PHỐI HỢP các việc này không?\n\nNếu có, người này được tính ½ khối lượng khi việc hoàn thành. Nếu chỉ bàn giao và không làm tiếp, chọn "Không".`,{okText:"Có, giữ phối hợp",cancelText:"Không"});
+    setBulkRunning(true);
     let ok=0;
     for(const id of bulkSelectedIds){
       const task=tasks.find(t=>t.id===id);if(!task)continue;
       const h=parseJSON(task.history,[]);
       h.push({action:`Bàn giao hàng loạt cho ${newEmp?.name||"?"} thực hiện (phụ trách: ${oldEmp?.name||"?"})`,by:currentUser.full_name,at:nowStr()});
-      const collab=parseJSON(task.collab_eids,[]);if(task.eid&&!collab.includes(task.eid))collab.push(task.eid);const newCollab=collab.filter(x=>x!==bulkToEid);
-      const updates={eid:bulkToEid,collab_eids:JSON.stringify(newCollab),forwarded_by:currentUser.full_name,history:JSON.stringify(h)};
-      const{error}=await supabase.from("tasks").update(updates).eq("id",id);
+      const collab=parseJSON(task.collab_eids,[]);if(keepOld&&task.eid&&!collab.includes(task.eid))collab.push(task.eid);const newCollab=collab.filter(x=>x!==bulkToEid);
+      const updates={eid:bulkToEid,collab_eids:JSON.stringify(newCollab),forwarded_by:currentUser.full_name,forwarded_by_id:currentUser.id,history:JSON.stringify(h)};
+      const{error}=await writeTolerant(r=>supabase.from("tasks").update(r).eq("id",id),updates);
       if(!error){setTasks(p=>p.map(t=>t.id===id?{...t,...updates}:t));ok++;}
     }
     setBulkRunning(false);
@@ -284,25 +297,11 @@ export default function App() {
     else showToast("Lỗi: "+(error.message||""),"error");
   };
 
-  // ── Sao lưu dữ liệu (admin): tải toàn bộ các bảng về 1 file JSON — dùng khi cần lưu trữ định kỳ
-  // hoặc trước khi thay đổi lớn. Bảng nào không đọc được (thiếu quyền/chưa tạo) ghi _error thay vì làm hỏng cả file.
-  const [backingUp,setBackingUp]=useState(false);
-  const backupData=async()=>{
-    setBackingUp(true);
-    const tables={employees:"*",tasks:"*",users:"id,username,full_name,role,employee_id",recurring_templates:"*",comments:"*",documents:"*",duty_schedule:"*",projects:"*",other_tasks:"*",support_cases:"*",feedback:"*",approval_delegations:"*",monthly_scores:"*",login_history:"*",app_config:"*"};
-    const out={_meta:{app:"QLCV DAK LAK IOC",exported_at:new Date().toISOString(),by:currentUser.full_name}};
-    for(const[t,cols]of Object.entries(tables)){
-      try{const{data,error}=await supabase.from(t).select(cols);out[t]=error?{_error:error.message}:data;}catch(e){out[t]={_error:String(e)};}
-    }
-    const url=URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:"application/json"}));
-    const a=document.createElement("a");a.href=url;a.download=`qlcv-backup-${todayStr}.json`;a.click();URL.revokeObjectURL(url);
-    setBackingUp(false);showToast("Đã tải file sao lưu về máy — cất vào nơi lưu trữ an toàn");
-  };
-
   // Nhiệm vụ ngân sách/Hỗ trợ ND ghi qua trang riêng (Investment/SupportCases) không tự cập nhật state điểm hiệu suất
   // ở đây — gọi hàm này sau khi lưu/xóa để Báo cáo phản ánh ngay, không cần tải lại trang.
   const refreshScoringData=async()=>{
-    const[{data:pjd},{data:scd}]=await Promise.all([supabase.from("projects").select("id,name,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,locked"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false)]);
+    const[{data:pjd},{data:scd}]=await Promise.all([loadProjects(),loadSupport()]);
+    if(!pjd||!scd){showToast("Chưa tải lại được dữ liệu tính điểm — bấm Làm mới","error");return;}
     setProjectsForScoring(pjd||[]);setSupportCasesForScoring(scd||[]);
   };
 
@@ -364,14 +363,14 @@ export default function App() {
       // nếu không phân trang thì các việc cũ bị bỏ sót âm thầm → báo cáo/xếp hạng sai. Sắp thêm theo id để thứ tự ổn định.
       const fetchAll=async(tbl,sel,ordCol,asc=false)=>{let out=[],off=0;for(;;){const{data,error}=await supabase.from(tbl).select(sel).order(ordCol,{ascending:asc}).order("id").range(off,off+999);if(error)return{data:null,error};out=out.concat(data||[]);if(!data||data.length<1000)break;off+=1000;}return{data:out,error:null};};
       const tasksQ=fetchAll("tasks","*","created");
-      const[{data:td},{data:ud},{data:rtd},{data:otd},{data:pjd},{data:scd},{data:cmd},{data:dgd},{data:msd}]=await Promise.all([tasksQ,supabase.from("users").select("id,username,full_name,role,employee_id"),supabase.from("recurring_templates").select("*").order("title"),supabase.from("other_tasks").select("*").order("created",{ascending:false}),supabase.from("projects").select("id,name,dept,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,locked,deadline,ext_proposed,ext_reason,ext_requested_by,ext_requested_at"),supabase.from("support_cases").select("id,eid,collab_eids,difficulty,created,content,category").eq("deleted",false),fetchAll("comments","task_id,user_name,created_at","created_at"),supabase.from("approval_delegations").select("*").order("start_date",{ascending:false}),supabase.from("monthly_scores").select("*")]);
+      const[{data:td},{data:ud},{data:rtd},{data:otd},{data:pjd},{data:scd},{data:cmd},{data:dgd},{data:msd}]=await Promise.all([tasksQ,supabase.from("users").select("id,username,full_name,role,employee_id"),supabase.from("recurring_templates").select("*").order("title"),supabase.from("other_tasks").select("*").order("created",{ascending:false}),loadProjects(),loadSupport(),fetchAll("comments","task_id,user_name,created_at","created_at"),supabase.from("approval_delegations").select("*").order("start_date",{ascending:false}),fetchAll("monthly_scores","*","year")]);
       // Cài mới: bảng nhân viên trống thì để TRỐNG (trước đây tự thêm 40 nhân viên mẫu làm lẫn dữ liệu thật)
       setEmployees(ed||[]);
       setTasks(td||[]);setUsers(ud||[]);setRecurringTemplates(rtd||[]);setOtherTasks(otd||[]);setProjectsForScoring(pjd||[]);setSupportCasesForScoring(scd||[]);setAllComments(cmd||[]);setDelegations(dgd||[]);setMonthlyScores(msd||[]);
       try{const{data:acd}=await supabase.from("app_config").select("key,value");const lv=(acd||[]).find(r=>r.key==="kpi_leave");if(lv){try{setKpiLeave(JSON.parse(lv.value)||{});}catch{}}const kpi=(acd||[]).find(r=>r.key==="kpi_ontime");if(kpi&&kpi.value!=null&&!isNaN(parseInt(kpi.value))){setKpiOnTime(parseInt(kpi.value));localStorage.setItem("qlcv_kpi_ontime",parseInt(kpi.value));}const hol=(acd||[]).find(r=>r.key==="holidays");if(hol)setHolidays(parseJSON(hol.value,[]));const kf=(acd||[]).find(r=>r.key==="kpi_formula");if(kf){const o=parseJSON(kf.value,{});if(Array.isArray(o.versions))setKpiVersions(o.versions);if(o.global)setKpiGlobal(normalizeKpiGlobal(o.global));}const da=(acd||[]).find(r=>r.key==="dept_audit");if(da)setDeptAudit(parseJSON(da.value,[]));}catch{}
       try{let{data:dpd}=await supabase.from("departments").select("*").order("ord");if(!dpd||dpd.length===0){if(!background){await supabase.from("departments").insert(DEFAULT_DEPARTMENTS);dpd=DEFAULT_DEPARTMENTS;}else dpd=null;}if(dpd){setDepartments(dpd);setDeptRows(dpd);}}catch{if(!background)setDeptRows(DEFAULT_DEPARTMENTS);}
       try{const{data:kc}=await supabase.from("kpi_common").select("*");if(kc)setKpiCommon(kc);}catch{}
-      try{const kcat=[];for(let off=0;;off+=1000){const{data:pg}=await supabase.from("kpi_catalog").select("*").range(off,off+999);if(!pg)break;kcat.push(...pg);if(pg.length<1000)break;}setKpiCatalog(kcat);}catch{}
+      try{const kcat=[];for(let off=0;;off+=1000){const{data:pg}=await supabase.from("kpi_catalog").select("*").order("code").range(off,off+999);if(!pg)break;kcat.push(...pg);if(pg.length<1000)break;}setKpiCatalog(kcat);}catch{}
       if(canSeeAll){try{const{data:docd}=await supabase.from("documents").select("id,type,doc_number,title,created,created_by,forwards");setDocsForLog(docd||[]);}catch{}}
     }catch{if(!background){showToast("Lỗi kết nối database","error");setEmployees([]);setTasks([]);}}
     lastLoadRef.current=Date.now();
@@ -385,14 +384,24 @@ export default function App() {
     return()=>{window.removeEventListener("visibilitychange",onVis);window.removeEventListener("focus",onVis);};
   },[currentUser]);
 
+  // Để máy mở qua đêm: "hôm nay" được tính lúc mở trang nên hạn/quá hạn sẽ sai → nhắc tải lại (không tự tải, tránh mất chữ đang nhập)
+  const [dayChanged,setDayChanged]=useState(false);
   useEffect(()=>{
-    if(!tasks||!recurringTemplates.length||!canCreate||recurringChecked.current)return;
-    if(recurringTemplates.some(t=>t.catalog_code)&&!kpiCatalog.length)return; // chờ nạp danh mục để tính đúng hệ số mẫu gắn sản phẩm chuẩn
+    const chk=()=>{if(toLocalYMD(new Date())!==todayStr)setDayChanged(true);};
+    const iv=setInterval(chk,60000);window.addEventListener("focus",chk);
+    return()=>{clearInterval(iv);window.removeEventListener("focus",chk);};
+  },[]);
+
+  useEffect(()=>{
+    if(!tasks||!recurringTemplates.length||!canCreate||loading||recurringChecked.current||toLocalYMD(new Date())!==todayStr)return; // loading: chờ cả lịch nghỉ lễ
+    if(recurringTemplates.some(t=>t.catalog_code)&&!kpiCatalog.length)return; // chờ nạp Bảng KPI để ghi đúng hệ số
     recurringChecked.current=true;
     (async()=>{
       const due=recurringTemplates.filter(t=>t.active&&t.next_date<=todayStr&&t.last_created!==todayStr);
       if(!due.length)return;
-      let created=0;
+      let created=0,failed=0;
+      // Đẩy lịch tới kỳ kế tiếp SAU hôm nay (lâu không ai đăng nhập cũng không tạo bù dồn dập)
+      const advance=async tpl=>{let nx=getNextDate(tpl.next_date,tpl.frequency);for(let i=0;i<800&&nx<=todayStr;i++)nx=getNextDate(nx,tpl.frequency);const patch={next_date:nx,last_created:todayStr};const{error}=await supabase.from("recurring_templates").update(patch).eq("id",tpl.id);if(error)failed++;else setRecurringTemplates(p=>p.map(r=>r.id===tpl.id?{...r,...patch}:r));};
       // Ngày nghỉ = Thứ 7/Chủ nhật HOẶC ngày lễ (theo cấu hình holidays). Nhiệm vụ hàng ngày né các ngày này.
       const holSet=new Set(holidays||[]);
       const isNonWork=ymd=>{const dd=new Date(ymd);return [0,6].includes(dd.getDay())||holSet.has(ymd);};
@@ -401,30 +410,33 @@ export default function App() {
         // Nhiệm vụ hàng ngày không tạo vào ngày nghỉ (T7/CN/lễ) — vẫn phải đẩy next_date
         // sang ngày kế tiếp để không bị "dí" tạo bù dồn dập khi qua ngày làm việc lại.
         if(tpl.frequency==="daily"&&isNonWorkToday){
-          const nextDate=getNextDate(tpl.next_date,tpl.frequency);
-          await supabase.from("recurring_templates").update({next_date:nextDate,last_created:todayStr}).eq("id",tpl.id);
-          setRecurringTemplates(p=>p.map(r=>r.id===tpl.id?{...r,next_date:nextDate,last_created:todayStr}:r));
+          await advance(tpl);
           continue;
         }
         // Hàng ngày luôn khóa hạn = ngày làm việc tiếp theo (không dùng deadline_days) — bỏ qua Thứ 7/CN
         // vì cơ quan không làm việc, tránh giao hạn rơi đúng ngày nghỉ; các tần suất khác vẫn tự do chọn số ngày
         let dailyDeadline=addDays(today,1);
         while(isNonWork(dailyDeadline))dailyDeadline=addDays(dailyDeadline,1);
-        const deadline=tpl.frequency==="daily"?dailyDeadline:addDays(today,tpl.deadline_days||7);
+        let deadline=tpl.frequency==="daily"?dailyDeadline:addDays(today,tpl.deadline_days||7);
+        while(isNonWork(deadline))deadline=addDays(deadline,1); // hạn rơi vào ngày nghỉ/lễ → dời sang ngày làm việc kế tiếp
         // created_by_id/created_by_name copy từ người tạo mẫu, để chính người đó (thường là TP/PP) duyệt được
         // hoàn thành nhiệm vụ tự sinh — nếu không, canApprove() sẽ chỉ còn đúng Admin/BGĐ được duyệt.
-        const newTask={id:`t${Date.now()}_${Math.random().toString(36).slice(2,6)}`,title:`🔄 ${tpl.title}`,description:tpl.description||"",dept:tpl.dept,eid:tpl.eid,prio:tpl.prio,deadline,completed:false,created:todayStr,progress:0,attachments:"[]",collab_eids:tpl.collab_eids||"[]",collab_note:tpl.collab_note||"",template_id:tpl.id,weight:(()=>{const ci=tpl.catalog_code&&kpiCatalog.find(c=>c.code===tpl.catalog_code);return ci?ci.coef:freqWeightCfg(kpiCfgFor(kpiVersions,new Date().getFullYear(),new Date().getMonth()+1),tpl.frequency);})(),...(tpl.catalog_code?{catalog_code:tpl.catalog_code}:{}),created_by_id:tpl.created_by_id||null,created_by_name:tpl.created_by||"",forwarded_by:"",history:JSON.stringify([{action:`Tạo tự động từ mẫu định kỳ "${tpl.title}"`,by:"Hệ thống",at:nowStr()}]),rating:"",rating_note:"",rated_by:"",rated_at:"",late_reason:"",late_note:""};
+        // Mã việc cố định theo mẫu + ngày: hai người mở phần mềm cùng lúc cũng chỉ tạo được MỘT việc.
+        const newTask={id:`t_${tpl.id}_${todayStr}`,title:`🔄 ${tpl.title}`,description:tpl.description||"",dept:tpl.dept,eid:tpl.eid,prio:tpl.prio,deadline,completed:false,created:todayStr,progress:0,attachments:"[]",collab_eids:tpl.collab_eids||"[]",collab_note:tpl.collab_note||"",template_id:tpl.id,weight:kpiCatalog.find(c=>c.code===tpl.catalog_code)?.coef??0,...(tpl.catalog_code?{catalog_code:tpl.catalog_code}:{}),created_by_id:tpl.created_by_id||null,created_by_name:tpl.created_by||"",forwarded_by:"",history:JSON.stringify([{action:`Tạo tự động từ mẫu định kỳ "${tpl.title}"`,by:"Hệ thống",at:nowStr()}]),rating:"",rating_note:"",rated_by:"",rated_at:"",late_reason:"",late_note:""};
         const{error}=await supabase.from("tasks").insert(newTask);
-        if(!error){setTasks(p=>[newTask,...p]);const nextDate=getNextDate(tpl.next_date,tpl.frequency);await supabase.from("recurring_templates").update({next_date:nextDate,last_created:todayStr}).eq("id",tpl.id);setRecurringTemplates(p=>p.map(r=>r.id===tpl.id?{...r,next_date:nextDate,last_created:todayStr}:r));created++;}
+        if(error&&error.code!=="23505"&&!/duplicate key/i.test(error.message||"")){failed++;continue;}
+        if(!error){setTasks(p=>[newTask,...p]);created++;}
+        await advance(tpl);
       }
       if(created>0)showToast(`🔄 Đã tạo ${created} nhiệm vụ định kỳ tự động`);
+      if(failed>0)showToast(`${failed} mẫu định kỳ chưa tạo/cập nhật được — tải lại trang để thử lại`,"error");
     })();
-  },[tasks,recurringTemplates,canCreate,kpiCatalog]);
+  },[tasks,recurringTemplates,canCreate,kpiCatalog,loading]);
 
   // Đánh dấu "đã xem bình luận" của nhiệm vụ này với người đang đăng nhập, để không còn báo "bình luận mới" nữa
   const markCommentsRead=async id=>{const task=tasks.find(t=>t.id===id);if(!task)return;const reads=parseJSON(task.comment_reads,{});reads[currentUser.full_name]=nowStr();await updateTask(id,{comment_reads:JSON.stringify(reads)},null,{silent:true});};
   const loadComments=async id=>{setCommentLoading(true);const{data}=await supabase.from("comments").select("*").eq("task_id",id).order("created_at");setComments(p=>({...p,[id]:data||[]}));setCommentLoading(false);markCommentsRead(id);};
-  const addComment=async id=>{if(!commentText.trim()&&commentFiles.length===0)return;const c={id:`c${Date.now()}`,task_id:id,user_name:currentUser.full_name,content:commentText.trim(),attachments:JSON.stringify(commentFiles),created_at:nowStr()};await supabase.from("comments").insert(c);setComments(p=>({...p,[id]:[...(p[id]||[]),c]}));setAllComments(p=>[...p,{task_id:id,user_name:c.user_name,created_at:c.created_at}]);const task=tasks.find(t=>t.id===id);if(task){const h=parseJSON(task.history,[]);h.push({action:`Bình luận: "${commentText.trim()||"(đính kèm file)"}"`,by:currentUser.full_name,at:nowStr()});await supabase.from("tasks").update({history:JSON.stringify(h)}).eq("id",id);setTasks(p=>p.map(t=>t.id===id?{...t,history:JSON.stringify(h)}:t));}markCommentsRead(id);setCommentText("");setCommentFiles([]);};
+  const addComment=async id=>{if(!commentText.trim()&&commentFiles.length===0)return;const c={id:`c${Date.now()}`,task_id:id,user_name:currentUser.full_name,content:commentText.trim(),attachments:JSON.stringify(commentFiles),created_at:nowStr()};const{error:cErr}=await supabase.from("comments").insert(c);if(cErr){showToast("Chưa gửi được trao đổi: "+(cErr.message||""),"error");return;}setComments(p=>({...p,[id]:[...(p[id]||[]),c]}));setAllComments(p=>[...p,{task_id:id,user_name:c.user_name,created_at:c.created_at}]);const task=tasks.find(t=>t.id===id);if(task){const h=parseJSON(task.history,[]);h.push({action:`Bình luận: "${commentText.trim()||"(đính kèm file)"}"`,by:currentUser.full_name,at:nowStr()});await supabase.from("tasks").update({history:JSON.stringify(h)}).eq("id",id);setTasks(p=>p.map(t=>t.id===id?{...t,history:JSON.stringify(h)}:t));}markCommentsRead(id);setCommentText("");setCommentFiles([]);};
   // Đặt tên file theo MÃ BĂM NỘI DUNG (sha256) → cùng 1 file upload lại dùng chung 1 object, không sinh bản
   // trùng làm phình storage. Nếu file đã tồn tại (nội dung trùng) → coi như thành công, dùng lại URL.
   const uploadFiles=async(files,existing=[])=>{setUploadingFiles(true);const results=[...existing];for(const file of files){let fn;try{const buf=await file.arrayBuffer();const dg=await crypto.subtle.digest("SHA-256",buf);const hex=[...new Uint8Array(dg)].slice(0,8).map(b=>b.toString(16).padStart(2,"0")).join("");fn=`${hex}_${sanitizeFileName(file.name)}`;}catch{fn=`${Date.now()}_${sanitizeFileName(file.name)}`;}const{error}=await supabase.storage.from("attachments").upload(fn,file);const dup=error&&(error.statusCode==="409"||error.statusCode===409||/exists|duplicate/i.test(error.message||""));if(!error||dup){const{data:{publicUrl}}=supabase.storage.from("attachments").getPublicUrl(fn);results.push({name:file.name,url:publicUrl});}else{console.error("Lỗi upload:",file.name,error);showToast(`Lỗi upload "${file.name}": ${error.message||"không rõ nguyên nhân"}`,"error");}}setUploadingFiles(false);return results;};
@@ -489,13 +501,19 @@ export default function App() {
     userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd, createAccountFor, createAccountsBulk,
   } = useUsers({ users, setUsers, showToast, setSaving, currentUser });
 
-  const submitTemplate=async()=>{const{editId}=templateForm;const data={...templateForm.data,deadline_days:templateForm.data.frequency==="daily"?0:templateForm.data.deadline_days};if(!data.title||!data.eid){showToast("Nhập tiêu đề và chọn người giao","error");return;}setSaving(true);if(editId){const old=recurringTemplates.find(t=>t.id===editId);const{error}=await supabase.from("recurring_templates").update(data).eq("id",editId);if(error){showToast("Lỗi lưu mẫu: "+(error.message||""),"error");setSaving(false);return;}setRecurringTemplates(p=>p.map(t=>t.id===editId?{...t,...data}:t));
+  const templateColOk=!recurringTemplates.length||recurringTemplates.some(t=>"catalog_code" in t);
+  const submitTemplate=async()=>{const{editId}=templateForm;const data={...templateForm.data,deadline_days:templateForm.data.frequency==="daily"?0:templateForm.data.deadline_days};if(!data.title||!data.eid){showToast("Nhập tiêu đề và chọn người giao","error");return;}if(templateColOk&&!data.catalog_code&&!await askConfirm("Mẫu này chưa gắn sản phẩm trong Bảng KPI.\n\nCác việc sinh ra sẽ KHÔNG được tính điểm cho tới khi gắn sản phẩm. Vẫn lưu?"))return;setSaving(true);if(editId){const old=recurringTemplates.find(t=>t.id===editId);const{error}=await supabase.from("recurring_templates").update(data).eq("id",editId);if(error){showToast("Lỗi lưu mẫu: "+(error.message||""),"error");setSaving(false);return;}setRecurringTemplates(p=>p.map(t=>t.id===editId?{...t,...data}:t));
     // Nếu ĐỔI người giao (hoặc phòng) trong mẫu → cập nhật luôn các việc định kỳ ĐANG MỞ (chưa hoàn thành)
     // đã sinh trước đó, để không còn hiển thị người cũ. Việc đã hoàn thành giữ nguyên (lịch sử điểm).
     if(old&&(old.eid!==data.eid||old.dept!==data.dept)){const patch={eid:data.eid,dept:data.dept};const{error:e2,data:upd}=await supabase.from("tasks").update(patch).eq("template_id",editId).eq("completed",false).select("id");if(!e2){const ids=new Set((upd||[]).map(r=>r.id));if(ids.size){setTasks(p=>p.map(t=>ids.has(t.id)?{...t,...patch}:t));showToast(`Đã cập nhật ${ids.size} việc định kỳ đang mở sang người/phòng mới`);}}}
     }else{const nt={...data,id:`rt${Date.now()}`,created_by:currentUser.full_name,created_by_id:currentUser.id,last_created:""};const{error}=await supabase.from("recurring_templates").insert(nt);if(error){showToast("Lỗi tạo mẫu: "+(error.message||""),"error");setSaving(false);return;}setRecurringTemplates(p=>[...p,nt]);}showToast("Đã lưu mẫu định kỳ");setTemplateForm(null);setSaving(false);};
-  const deleteTemplate=async id=>{await supabase.from("recurring_templates").delete().eq("id",id);setRecurringTemplates(p=>p.filter(t=>t.id!==id));};
-  const toggleTemplate=async(id,active)=>{await supabase.from("recurring_templates").update({active}).eq("id",id);setRecurringTemplates(p=>p.map(t=>t.id===id?{...t,active}:t));showToast(active?"Đã kích hoạt":"Đã tạm dừng");};
+  const deleteTemplate=async id=>{if(!await askConfirm("Xóa mẫu định kỳ này? Các việc đã sinh ra vẫn giữ nguyên."))return;const{error}=await supabase.from("recurring_templates").delete().eq("id",id);if(error){showToast("Chưa xóa được mẫu: "+(error.message||""),"error");return;}setRecurringTemplates(p=>p.filter(t=>t.id!==id));};
+  const toggleTemplate=async(id,active)=>{const{error}=await supabase.from("recurring_templates").update({active}).eq("id",id);if(error){showToast("Chưa lưu được: "+(error.message||""),"error");return;}setRecurringTemplates(p=>p.map(t=>t.id===id?{...t,active}:t));showToast(active?"Đã kích hoạt":"Đã tạm dừng");};
+
+  // Hệ số của mọi nhiệm vụ lấy từ Bảng KPI (catalogCoef.js)
+  const catMap=useMemo(()=>catalogMap(kpiCatalog),[kpiCatalog]);
+  const tplMap=useMemo(()=>new Map(recurringTemplates.map(t=>[t.id,t])),[recurringTemplates]);
+  const decorate=useCallback(t=>withCoef(t,catMap,tplMap),[catMap,tplMap]);
 
   // ── Toàn bộ logic nghiệp vụ của Nhiệm vụ (phân quyền, CRUD, luồng yêu cầu/duyệt, lọc/phân trang, thông báo) ──
   const {
@@ -517,7 +535,7 @@ export default function App() {
     notifications, unratedTasks, suspiciousTasks, myPendingTaskApprovals, myPendingExtRequests,
     seenKey, markSeen, myAssignedTasks, myNewTasks, myOverdueTasks, myNewTaskIds,
     pendingCreateTasks, myPendingCreateApprovals, myOwnPendingCreate, approveCreateTask, rejectCreateTask, rejectedCreateTasks,
-  } = useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations });
+  } = useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations, users, decorate });
 
   // ── Hiệu suất/Báo cáo (tổng hợp phòng ban, điểm hiệu suất tháng, bảng xếp hạng, thống kê trễ hạn/quá tải) ──
   const {
@@ -547,17 +565,19 @@ export default function App() {
     }).filter(Boolean);
     if(rows.length===0){if(!opts.silent)showToast("Tháng này không có dữ liệu để chốt","error");return false;}
     // Chưa đủ dữ liệu: tự động thì KHÔNG chốt (tránh đóng băng điểm tạm tính), chốt tay thì hỏi lại.
+    if(!kpiCatalog.length){if(!opts.silent)showToast("Chưa tải được Bảng KPI nên chưa chốt sổ — tải lại trang rồi thử lại","error");return false;}
     const gaps=snapshotGaps(rows,kpiCommon,computedGlobal,y,mJs+1);
     if(!gaps.ready){
       if(opts.silent)return false;
       const names=a=>a.slice(0,5).join(", ")+(a.length>5?`… (${a.length} người)`:"");
-      const lines=[gaps.noCommon.length&&`• Chưa có điểm tiêu chí chung (sẽ chốt điểm TẠM TÍNH): ${names(gaps.noCommon)}`,gaps.notCenter.length&&`• Lãnh đạo Trung tâm chưa chấm đủ: ${names(gaps.notCenter)}`,gaps.pending&&`• ${gaps.pending} việc đang chờ duyệt, sẽ không được tính điểm`].filter(Boolean);
+      const lines=[gaps.noCommon.length&&`• Chưa có điểm tiêu chí chung (sẽ chốt điểm TẠM TÍNH): ${names(gaps.noCommon)}`,gaps.notCenter.length&&`• Lãnh đạo Trung tâm chưa chấm đủ: ${names(gaps.notCenter)}`,gaps.pending&&`• ${gaps.pending} việc đang chờ duyệt, sẽ không được tính điểm`,gaps.noProduct&&`• ${gaps.noProduct} việc chưa gắn sản phẩm trong Bảng KPI, sẽ không được tính điểm`].filter(Boolean);
       if(!await askConfirm(`Tháng ${mJs+1}/${y} chưa đủ dữ liệu để chốt:\n${lines.join("\n")}\n\nVẫn chốt sổ?`))return false;
     }
-    const{error:delErr}=await supabase.from("monthly_scores").delete().eq("year",y).eq("month",mJs+1);
-    if(delErr){if(!opts.silent)showToast("Lỗi: "+(delErr.message||""),"error");return false;}
-    const{error}=await supabase.from("monthly_scores").insert(rows);
+    // Ghi đè trước, xóa dòng thừa sau: mất mạng giữa chừng không làm mất sổ đã chốt
+    const{error}=await supabase.from("monthly_scores").upsert(rows);
     if(error){if(!opts.silent)showToast("Lỗi chốt sổ: "+(error.message||""),"error");return false;}
+    const keep=new Set(rows.map(r=>r.id));const stale=monthlyScores.filter(r=>r.year===y&&r.month===mJs+1&&!keep.has(r.id)).map(r=>r.id);
+    if(stale.length){const{error:delErr}=await supabase.from("monthly_scores").delete().in("id",stale);if(delErr&&!opts.silent)showToast("Đã chốt nhưng chưa dọn được dòng cũ: "+(delErr.message||""),"error");}
     setMonthlyScores(p=>[...p.filter(r=>!(r.year===y&&r.month===mJs+1)),...rows]);
     if(!opts.silent)showToast(`Đã chốt sổ điểm tháng ${mJs+1}/${y} (${rows.length} nhân viên)`);
     return true;
@@ -568,17 +588,15 @@ export default function App() {
     const months=[...new Set((monthlyScores||[]).map(r=>`${r.year}|${r.month}`))].map(k=>k.split("|").map(Number));
     if(months.length===0){showToast("Chưa có tháng nào được chốt sổ để đồng bộ","error");return;}
     const managers=(employees||[]).filter(e=>MANAGER_EMP_ROLES.includes(e.role));
-    const managerIds=managers.map(e=>e.id);
     const allNew=[];
     for(const[y,mDb]of months){
       const mJs=mDb-1;
-      const mrows=managers.map(emp=>{const m=managerPerf(emp.id,y,mJs);if((m.resolvedW||0)<=0)return null;return {id:`ms${y}_${mDb}_${emp.id}`,year:y,month:mDb,eid:emp.id,name:emp.name,dept:emp.dept,score:m.eligible?m.perfScore:null,eligible:m.eligible,total:m.resolvedW,done:m.doneW,on_time:m.onTimeW,completed_late:m.lateW,over:m.overW,is_manager:true,breakdown:m.breakdown?JSON.stringify(m.breakdown):null,snapshot_at:nowStr(),snapshot_by:currentUser.full_name};}).filter(Boolean);
-      const{error:delErr}=await supabase.from("monthly_scores").delete().eq("year",y).eq("month",mDb).in("eid",managerIds);
-      if(delErr){showToast("Lỗi khi đồng bộ: "+(delErr.message||""),"error");return;}
-      if(mrows.length){const{error}=await supabase.from("monthly_scores").insert(mrows);if(error){showToast("Lỗi khi ghi: "+(error.message||""),"error");return;}}
+      // Bỏ qua người đã nghỉ/khoán KPI và người lúc chốt còn là nhân viên — sổ đã chốt của họ giữ nguyên
+      const mrows=managers.filter(e=>isRankable(e)&&wasActiveIn(e,y,mDb)&&monthlyScores.find(r=>r.year===y&&r.month===mDb&&r.eid===e.id)?.is_manager!==false).map(emp=>{const m=managerPerf(emp.id,y,mJs);if((m.resolvedW||0)<=0)return null;return {id:`ms${y}_${mDb}_${emp.id}`,year:y,month:mDb,eid:emp.id,name:emp.name,dept:emp.dept,score:m.eligible?m.perfScore:null,eligible:m.eligible,total:m.resolvedW,done:m.doneW,on_time:m.onTimeW,completed_late:m.lateW,over:m.overW,is_manager:true,breakdown:m.breakdown?JSON.stringify(m.breakdown):null,snapshot_at:nowStr(),snapshot_by:currentUser.full_name};}).filter(Boolean);
+      if(mrows.length){const{error}=await supabase.from("monthly_scores").upsert(mrows);if(error){showToast("Lỗi khi ghi: "+(error.message||""),"error");return;}}
       allNew.push(...mrows);
     }
-    setMonthlyScores(p=>[...p.filter(r=>!managerIds.includes(r.eid)),...allNew]);
+    const newIds=new Set(allNew.map(r=>r.id));setMonthlyScores(p=>[...p.filter(r=>!newIds.has(r.id)),...allNew]);
     showToast(`Đã đồng bộ điểm điều hành cho ${months.length} tháng đã chốt (${allNew.length} lượt quản lý)`);
   };
   // Tự chốt sổ THÁNG TRƯỚC nếu chưa chốt, khi người có quyền toàn đơn vị đăng nhập —
@@ -618,15 +636,15 @@ export default function App() {
   // ── Các bước "Nhiệm vụ khác" đang chờ Tổ trưởng/Tổ phó duyệt ──
   const myPendingApprovals=useMemo(()=>{
     const myEid=currentUser?.employee_id;
-    if(!myEid)return[];
     const isAdminLike=["admin","director"].includes(currentUser?.role);
+    if(!myEid&&!isAdminLike)return[];
     const out=[];
     (otherTasks||[]).forEach(ot=>{
       const team=parseJSON(ot.team,[]);
       const isLeaderOrDeputy=team.some(m=>m.eid===myEid&&(m.role==="leader"||m.role==="deputy"));
       if(!isLeaderOrDeputy&&!isAdminLike)return;
       parseJSON(ot.steps,[]).forEach((s,idx)=>{
-        if(s.status==="pending_approval")out.push({taskId:ot.id,taskName:ot.name,stepIdx:idx,content:s.content,requested_by:s.requested_by,requested_at:s.requested_at});
+        if(s.status==="pending_approval"&&(isAdminLike||s.lead_eid!==myEid))out.push({taskId:ot.id,taskName:ot.name,stepIdx:idx,content:s.content,requested_by:s.requested_by,requested_at:s.requested_at});
       });
     });
     return out;
@@ -635,7 +653,7 @@ export default function App() {
   const unreadCommentTasks=useMemo(()=>{
     if(!currentUser)return[];
     const myEid=currentUser.employee_id;
-    const isStakeholder=t=>t.created_by_id===currentUser.id||(t.forwarded_by&&t.forwarded_by===currentUser.full_name)||t.eid===myEid||parseJSON(t.collab_eids,[]).includes(myEid);
+    const isStakeholder=t=>t.created_by_id===currentUser.id||(t.forwarded_by&&(t.forwarded_by_id?t.forwarded_by_id===currentUser.id:t.forwarded_by===currentUser.full_name))||t.eid===myEid||parseJSON(t.collab_eids,[]).includes(myEid);
     return computed.filter(t=>{
       if(!isStakeholder(t))return false;
       const mine=parseJSON(t.comment_reads,{})[currentUser.full_name];
@@ -650,13 +668,13 @@ export default function App() {
   const canApproveProjectStepFor=p=>canAssignAllDepts||(["manager","deputy_manager","manager_hcth"].includes(currentUser?.role)&&userDept===p.dept);
   const myPendingProjectSteps=useMemo(()=>{
     const out=[];
-    (projectsForScoring||[]).forEach(p=>{ if(!canApproveProjectStepFor(p))return; parseJSON(p.steps,[]).forEach((s,idx)=>{ if(s.status==="pending_approval")out.push({proj:p,idx,step:s}); }); });
+    (projectsForScoring||[]).forEach(p=>{ if(!canApproveProjectStepFor(p))return; parseJSON(p.steps,[]).forEach((s,idx)=>{ if(s.status==="pending_approval"&&canJudge(currentUser,getEmp(s.lead_eid)))out.push({proj:p,idx,step:s}); }); });
     return out;
   },[projectsForScoring,currentUser,userDept]);
   const myPendingProjectExt=useMemo(()=>canAssignAllDepts?(projectsForScoring||[]).filter(p=>p.ext_proposed):[],[projectsForScoring,canAssignAllDepts]);
   const myPendingProjectStepExt=useMemo(()=>{
     const out=[];
-    (projectsForScoring||[]).forEach(p=>{ if(!canApproveProjectStepFor(p))return; parseJSON(p.steps,[]).forEach((s,idx)=>{ if(s.ext_proposed)out.push({proj:p,idx,step:s}); }); });
+    (projectsForScoring||[]).forEach(p=>{ if(!canApproveProjectStepFor(p))return; parseJSON(p.steps,[]).forEach((s,idx)=>{ if(s.ext_proposed&&canJudge(currentUser,getEmp(s.lead_eid)))out.push({proj:p,idx,step:s}); }); });
     return out;
   },[projectsForScoring,currentUser,userDept]);
   // Cho phép "Việc chờ tôi xử lý" mở thẳng đúng dự án/nhiệm vụ khác cần xử lý (Investment/OtherTasks tự quản lý modal chi tiết riêng)
@@ -708,10 +726,16 @@ export default function App() {
     const now=new Date();
     const overloaded=employees.filter(e=>scope(e)&&isAssignable(e)).filter(e=>{const r=loadInfo(e.id,now.getFullYear(),now.getMonth(),true).ratio;return r&&r>=1.5;}).length;
     const templatesMissing=(recurringTemplates||[]).filter(t=>t.active&&"catalog_code" in t&&!t.catalog_code&&(full||(me&&t.dept===me.dept))).length;
+    const pm=new Date(now.getFullYear(),now.getMonth()-1,1);const ym=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;const months=[ym(now),ym(pm)];
+    const noProduct=(computedGlobal||[]).filter(t=>!hasCoef(t)&&!(t.template_id&&recurringTemplates.some(x=>x.id===t.template_id&&x.active))&&!t.pending_create&&!t.create_rejected&&months.includes(String(t.deadline||"").slice(0,7))&&(full||(me&&t.dept===me.dept))).length;
+    const supportWaiting=(supportCasesForScoring||[]).filter(c=>(!c.verified_by||("catalog_code" in c&&!c.catalog_code))&&months.includes(String(c.created||"").slice(0,7))&&canVerifySupport(currentUser,me?.dept,getEmp(c.eid),parseJSON(c.collab_eids,[]))).length;
+    // Bước dự án/việc khác có người chủ trì, đến hạn tháng này hoặc tháng trước mà chưa gắn sản phẩm
+    const stepNo=rows=>(rows||[]).filter(p=>!p.pending_create&&!p.create_rejected).reduce((n,p)=>n+parseJSON(p.steps,[]).filter(s=>s.lead_eid&&!s.catalog_code&&!(Number(s.coef)>0)&&months.includes(String(s.end||s.deadline||"").slice(0,7))&&(full||(me&&getEmp(s.lead_eid)?.dept===me.dept))).length,0);
+    const projSteps=stepNo(projectsForScoring),otherSteps=stepNo(otherTasks);
     return leaderTodos({role:currentUser.role,me,employees,kpiCommon,monthlyScores,now,inGradingScope,
       counts:{approve:myPendingTaskApprovals.length,createApprove:myPendingCreateApprovals?.length||0,ext:myPendingExtRequests.length,unrated:unratedTasks.length,overdue:(computed||[]).filter(t=>!t.deleted&&t.status==="overdue").length},
-      proposals:catalogProposals.length,templatesMissing,overloaded});
-  },[currentUser,employees,kpiCommon,monthlyScores,myPendingTaskApprovals,myPendingCreateApprovals,myPendingExtRequests,unratedTasks,computed,catalogProposals,recurringTemplates]); // eslint-disable-line react-hooks/exhaustive-deps
+      proposals:catalogProposals.length,templatesMissing,overloaded,noProduct,supportWaiting,projSteps,otherSteps});
+  },[computedGlobal,supportCasesForScoring,projectsForScoring,otherTasks,currentUser,employees,kpiCommon,monthlyScores,myPendingTaskApprovals,myPendingCreateApprovals,myPendingExtRequests,unratedTasks,computed,catalogProposals,recurringTemplates]); // eslint-disable-line react-hooks/exhaustive-deps
   const goLeaderTodo=it=>{setShowLoginPopup(false);if(it.go.personnelTab)setPersonnelTab(it.go.personnelTab);if(it.go.repTab)setRepTab(it.go.repTab);setView(it.go.view);};
   const [showLoginPopup,setShowLoginPopup]=useState(false);
   useEffect(()=>{
@@ -738,23 +762,27 @@ export default function App() {
   const emptyTaskData=()=>{const dept=canSelfCreate?userDept:(availableDepts.find(d=>(employees||[]).some(e=>e.dept===d&&isAssignable(e)))||availableDepts[0]);const first=(employees||[]).find(e=>e.dept===dept&&isAssignable(e));return{title:"",description:"",dept,eid:canSelfCreate?currentUser.employee_id:(first?.id||""),prio:"medium",deadline:addDays(today,7),attachments:"[]",progress:0,collab_eids:"[]",collab_note:"",depends_on:""};};
   // Khối lượng ĐANG MỞ của mỗi nhân viên (đếm trên toàn bộ nhiệm vụ chưa hoàn thành, không phụ thuộc bộ lọc
   // thời gian) — hiện ngay lúc giao việc để trưởng phòng biết ai đang rảnh/ai đang ngập, tránh dồn việc một người.
-  const activeLoadByEid=useMemo(()=>{const map={};for(const t of (tasks||[])){if(t.deleted)continue;if(isCompletedStatus(getStatus(t)))continue;if(!t.eid)continue;if(!map[t.eid])map[t.eid]={count:0,w:0};map[t.eid].count+=1;map[t.eid].w+=(t.weight??1);}Object.values(map).forEach(v=>{v.w=Math.round(v.w*100)/100;});return map;},[tasks]);
+  const activeLoadByEid=useMemo(()=>{const map={};for(const t of (tasks||[])){if(t.deleted)continue;if(isCompletedStatus(getStatus(t)))continue;if(!t.eid)continue;if(!map[t.eid])map[t.eid]={count:0,main:0,w:0};map[t.eid].count+=1;if(!decorate(t).is_daily)map[t.eid].main+=1;map[t.eid].w+=decorate(t).weight;}Object.values(map).forEach(v=>{v.w=Math.round(v.w*100)/100;});return map;},[tasks,decorate]);
   // TV3 — Gợi ý người nhận: trong phòng, ưu tiên người ĐANG RẢNH nhất, cùng lịch sử ĐÚNG HẠN tốt.
-  const suggestAssignee=dept=>{const cands=(employees||[]).filter(e=>e.dept===dept&&isAssignable(e)).map(e=>({e,load:activeLoadByEid[e.id]?.w||0,onTime:empReliability[e.id]?.onTimeRate??null}));if(!cands.length)return null;cands.sort((a,b)=>(a.load-b.load)||((b.onTime??70)-(a.onTime??70)));return cands[0];};
+  const suggestAssignee=dept=>{const cands=(employees||[]).filter(e=>e.dept===dept&&isAssignable(e)).map(e=>({e,load:activeLoadByEid[e.id]?.w||0,count:activeLoadByEid[e.id]?.count||0,onTime:empReliability[e.id]?.onTimeRate??null}));if(!cands.length)return null;cands.sort((a,b)=>(a.load-b.load)||(a.count-b.count)||((b.onTime??70)-(a.onTime??70)));return cands[0];};
   const [rateReminderModal,setRateReminderModal]=useState(false);
   const openCreateTask=()=>{if(unratedTasks.length>0){setRateReminderModal(true);return;}setTaskForm({data:emptyTaskData(),editId:null});};
   const [pendingDocLink,setPendingDocLink]=useState(null); // văn bản đang chờ gán nhiệm vụ vừa tạo
   const openCreateTaskFromDoc=(doc)=>{if(unratedTasks.length>0){setRateReminderModal(true);return;}const base=emptyTaskData();setTaskForm({data:{...base,title:`[${doc.doc_number}] ${doc.title}`,description:doc.note||"",attachments:doc.attachments||"[]"},editId:null});setPendingDocLink(doc.id);};
-  const openEditTask=t=>setTaskForm({data:{title:t.title,description:t.description||"",dept:t.dept,eid:t.eid,prio:t.prio,deadline:t.deadline,attachments:t.attachments||"[]",progress:t.progress||0,collab_eids:t.collab_eids||"[]",collab_note:t.collab_note||"",depends_on:t.depends_on||""},editId:t.id});
+  const openEditTask=t=>setTaskForm({data:{title:t.title,description:t.description||"",dept:t.dept,eid:t.eid,prio:t.prio,deadline:t.deadline,attachments:t.attachments||"[]",progress:t.progress||0,collab_eids:t.collab_eids||"[]",collab_note:t.collab_note||"",depends_on:t.depends_on||"",...(catalogColOk?{catalog_code:t.catalog_code||null}:{}),...(groupColOk?{catalog_group:t.catalog_group||null,adhoc:!!t.adhoc}:{})},editId:t.id});
   // Sửa các trường khác vẫn theo canEditTask (Trưởng/Phó phòng trong phòng ban) như cũ — riêng ô Hạn chót
   // chỉ người giao việc (hoặc Admin/BGĐ) mới đổi trực tiếp được, tránh việc dời hạn tùy tiện không qua người giao việc.
   const editingTaskForDeadline=useMemo(()=>taskForm?.editId?tasks.find(t=>t.id===taskForm.editId):null,[taskForm,tasks]);
   const deadlineEditable=!editingTaskForDeadline||canApprove(editingTaskForDeadline);
+  // Sản phẩm KPI quyết định hệ số điểm: khi SỬA chỉ cấp trên của người thực hiện được đổi (không tự nâng hệ số việc của mình);
+  // việc tự tạo đang chờ duyệt thì người tạo vẫn chọn được.
+  const kpiEditable=!editingTaskForDeadline||!!editingTaskForDeadline.pending_create||!!editingTaskForDeadline.create_rejected||canJudge(currentUser,getEmp(editingTaskForDeadline.eid));
   const changeTaskDept=v=>{const f=(employees||[]).find(e=>e.dept===v&&isAssignable(e));setTaskForm(tf=>({...tf,data:{...tf.data,dept:v,eid:f?f.id:""}}));};
   const toggleCollab=empId=>{const cur=parseJSON(taskForm.data.collab_eids,[]);const next=cur.includes(empId)?cur.filter(i=>i!==empId):[...cur,empId];setTaskForm(f=>({...f,data:{...f.data,collab_eids:JSON.stringify(next)}}));};
   const toggleTemplateCollab=empId=>{const cur=parseJSON(templateForm.data.collab_eids,[]);const next=cur.includes(empId)?cur.filter(i=>i!==empId):[...cur,empId];setTemplateForm(f=>({...f,data:{...f.data,collab_eids:JSON.stringify(next)}}));};
   const submitTask=async()=>{let{data,editId}=taskForm;if(!String(data.title||"").trim()){showToast("Vui lòng nhập tiêu đề nhiệm vụ","error");return;}if(!data.deadline){showToast("Vui lòng chọn hạn chót","error");return;}
-    if(!editId&&groupColOk&&!data.catalog_code&&!data.catalog_group){showToast("Chọn Sản phẩm chuẩn trong danh mục, hoặc chọn nhóm N1–N5 nếu việc chưa có trong danh mục (để tính hệ số KPI)","error");return;}
+    if(!editId&&groupColOk&&!data.catalog_code&&!data.catalog_group){showToast("Chọn sản phẩm trong Bảng KPI, hoặc chọn nhóm N1–N5 để đề nghị bổ sung nếu Bảng KPI chưa có","error");return;}
+    if(editId&&!kpiEditable)data=Object.fromEntries(Object.entries(data).filter(([k])=>!["catalog_code","catalog_group","adhoc","weight"].includes(k)));
     // Cảnh báo hạn chót trong QUÁ KHỨ (dễ gõ nhầm ngày) — chỉ khi TẠO MỚI, cho phép xác nhận.
     if(!editId&&data.deadline<todayStr&&!await askConfirm(`Hạn chót ${data.deadline.split("-").reverse().join("/")} đã QUA. Vẫn tạo nhiệm vụ?`))return;
     // Cảnh báo tạo việc TRÙNG theo số văn bản: nếu tiêu đề bắt đầu bằng [số/ký hiệu] mà đã có
@@ -765,7 +793,7 @@ export default function App() {
     // Chặn giao việc cho người không hợp lệ (chưa chọn, hoặc người bị khóa 🚫 KPI = không nhận việc) — tránh lưu nhầm.
     if(!editId&&canCreate&&data.eid){const ml=monthLoadInfo(data.eid);if(ml.ratio&&ml.ratio>=1.5&&!await askConfirm(`${getEmp(data.eid)?.name} đang có khối lượng tháng này gấp ${String(ml.ratio).replace(".",",")} lần trung vị cùng phòng. Vẫn giao thêm việc này?`))return;}
     if(canCreate&&(!data.eid||!isAssignable(getEmp(data.eid))||getEmp(data.eid)?.dept!==data.dept)){showToast("Vui lòng chọn lại người nhận việc hợp lệ (đúng phòng, không phải BGĐ/khóa nhận việc).","error");return;}
-    if(editId)await updateTask(editId,data,"Cập nhật nhiệm vụ");else{const created=await addTask(data);if(created&&pendingDocLink){await supabase.from("documents").update({task_id:created.id}).eq("id",pendingDocLink);showToast("Đã liên kết nhiệm vụ với văn bản");}}setPendingDocLink(null);setTaskForm(null);};
+    if(editId){if(!await updateTask(editId,data,"Cập nhật nhiệm vụ"))return;}else{const created=await addTask(data);if(!created)return;if(pendingDocLink){const{error:dErr}=await supabase.from("documents").update({task_id:created.id}).eq("id",pendingDocLink);showToast(dErr?"Đã tạo nhiệm vụ nhưng chưa liên kết được với văn bản":"Đã liên kết nhiệm vụ với văn bản",dErr?"error":"success");}}setPendingDocLink(null);setTaskForm(null);};
   const exportCSV=()=>{const rows=computed.filter(t=>(exStatus==="all"||t.status===exStatus)&&(exDept==="all"||t.dept===exDept));const header=["Tiêu đề","Phòng ban","Nhân viên","Ưu tiên","Hạn chót","Tiến độ","Trạng thái","Đánh giá","Nguyên nhân trễ","Định kỳ","Ngày tạo"];const lines=rows.map(t=>{const emp=getEmp(t.eid);return[`"${(t.title||"").replace(/"/g,'""')}"`,t.dept,`"${emp?.name||""}"`,PRIO[t.prio]?.label,t.deadline,`${t.progress||0}%`,STATUS[t.status]?.label,t.rating?RATING[t.rating]?.label:"",t.late_reason?LATE_REASONS.find(r=>r.value===t.late_reason)?.label:"",t.template_id?"Có":"",t.created||""].join(",");});const csv="\uFEFF"+[header.join(","),...lines].join("\n");const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8;"}));const a=document.createElement("a");a.href=url;a.download=`bao-cao-${todayStr}.csv`;a.click();URL.revokeObjectURL(url);setExModal(false);};
   const exportPDF=()=>{const rows=computed.filter(t=>(exStatus==="all"||t.status===exStatus)&&(exDept==="all"||t.dept===exDept));const total=rows.length,done=rows.filter(t=>t.status==="completed").length,over=rows.filter(t=>t.status==="overdue").length,nd=rows.filter(t=>t.status==="nearly_due").length;const rows_html=rows.map(t=>{const emp=getEmp(t.eid);const sc=STATUS[t.status];return`<tr><td>${t.title||""}</td><td>${t.dept}</td><td>${emp?.name||"–"}</td><td>${PRIO[t.prio]?.label||""}</td><td style="color:${t.status==="overdue"?"#b91c1c":"inherit"}">${t.deadline}</td><td>${t.progress||0}%</td><td style="color:${sc?.col}">${sc?.label||""}</td><td>${t.rating?RATING[t.rating]?.label:"–"}</td></tr>`;}).join("");const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Báo cáo nhiệm vụ</title><style>body{font-family:Arial,sans-serif;padding:20px;color:#111}h1{color:#1e1b4b;font-size:20px;margin-bottom:4px}.meta{color:#6b7280;font-size:13px;margin-bottom:20px}.stats{display:flex;gap:16px;margin-bottom:20px}.stat{background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:12px 20px;text-align:center}.stat .val{font-size:26px;font-weight:700;color:#4338ca}.stat .lbl{font-size:12px;color:#6b7280;margin-top:2px}table{width:100%;border-collapse:collapse;font-size:13px}th{background:#f1f5f9;padding:8px 10px;text-align:left;border:1px solid #e5e7eb;font-size:12px;color:#374151}td{padding:7px 10px;border:1px solid #e5e7eb}tr:nth-child(even){background:#fafafa}@media print{body{padding:0}button{display:none}}</style></head><body><h1>📋 Báo cáo Nhiệm vụ</h1><div class="meta">Xuất ngày: ${new Date().toLocaleDateString("vi-VN")} · Bộ lọc: ${exStatus==="all"?"Tất cả":STATUS[exStatus]?.label} · Phòng: ${exDept==="all"?"Tất cả":exDept}</div><div class="stats"><div class="stat"><div class="val">${total}</div><div class="lbl">Tổng</div></div><div class="stat"><div class="val" style="color:#15803d">${done}</div><div class="lbl">Hoàn thành</div></div><div class="stat"><div class="val" style="color:#b91c1c">${over}</div><div class="lbl">Quá hạn</div></div><div class="stat"><div class="val" style="color:#92400e">${nd}</div><div class="lbl">Sắp hết hạn</div></div><div class="stat"><div class="val" style="color:#4338ca">${total?Math.round(done/total*100):0}%</div><div class="lbl">Tỷ lệ HT</div></div></div><table><thead><tr><th>Tiêu đề</th><th>Phòng</th><th>Nhân viên</th><th>Ưu tiên</th><th>Hạn chót</th><th>Tiến độ</th><th>Trạng thái</th><th>Đánh giá</th></tr></thead><tbody>${rows_html}</tbody></table><script>window.onload=()=>window.print()<\/script></body></html>`;const w=window.open("","_blank");if(w){w.document.write(html);w.document.close();}setExModal(false);};
 
@@ -815,6 +843,7 @@ export default function App() {
     saveCatalogItem:saveCatalogItem,
     catalogProposals:catalogProposals,
     approveCatalogProposal:approveCatalogProposal,
+    attachCatalogProposal:attachCatalogProposal,
     dismissCatalogProposal:dismissCatalogProposal,
     currentUser:currentUser,
     kpiVersions:kpiVersions,
@@ -863,6 +892,7 @@ export default function App() {
         .qlcv-dark { filter: invert(1) hue-rotate(180deg); }
         .qlcv-dark img, .qlcv-dark svg { filter: invert(1) hue-rotate(180deg); }
       `}</style>
+      {dayChanged&&<div role="status" style={{position:"fixed",bottom:16,left:"50%",transform:"translateX(-50%)",zIndex:190,background:"#1e1b4b",color:"#fff",padding:"10px 14px",borderRadius:10,fontSize:13,display:"flex",gap:12,alignItems:"center",boxShadow:"0 4px 16px rgba(0,0,0,0.25)"}}>Đã sang ngày mới, hạn việc trên màn hình đang tính theo ngày cũ.<button onClick={()=>window.location.reload()} style={{background:"#fff",color:"#1e1b4b",border:"none",borderRadius:7,padding:"6px 12px",fontSize:13,fontWeight:600,cursor:"pointer"}}>Tải lại</button></div>}
       {toast&&<div style={{position:"fixed",top:16,right:16,zIndex:200,background:toast.type==="error"?"#fee2e2":"#dcfce7",color:toast.type==="error"?"#b91c1c":"#15803d",padding:"10px 18px",borderRadius:8,fontSize:13,boxShadow:"0 2px 8px rgba(0,0,0,0.12)",maxWidth:320,display:"flex",alignItems:"flex-start",gap:10}}><span style={{flex:1}}>{toast.msg}</span>{toast.type==="error"&&<button onClick={()=>setToast(null)} style={{background:"none",border:"none",cursor:"pointer",color:"#b91c1c",fontSize:16,lineHeight:1,flexShrink:0}}>✕</button>}</div>}
 
       {/* Tìm kiếm toàn hệ thống */}
@@ -924,7 +954,7 @@ export default function App() {
           </nav>
           <div style={{padding:"10px 14px",borderTop:"1px solid rgba(255,255,255,0.1)",display:"flex",flexDirection:"column",gap:6,flexShrink:0}}>
             {canSeeAll&&<button onClick={()=>setExModal(true)} style={{background:"rgba(99,102,241,0.25)",border:"none",borderRadius:7,padding:"8px 10px",cursor:"pointer",color:"#c7d2fe",fontSize:13,textAlign:"left"}}>📤 Xuất CSV</button>}
-            {isAdmin&&<button onClick={backupData} disabled={backingUp} style={{background:"rgba(16,185,129,0.2)",border:"none",borderRadius:7,padding:"8px 10px",cursor:backingUp?"wait":"pointer",color:"#6ee7b7",fontSize:13,textAlign:"left"}}>{backingUp?"⏳ Đang sao lưu…":"💾 Sao lưu dữ liệu"}</button>}
+            {isAdmin&&<button onClick={()=>{setPersonnelTab("backup");setView("personnel");}} style={{background:"rgba(16,185,129,0.2)",border:"none",borderRadius:7,padding:"8px 10px",cursor:"pointer",color:"#6ee7b7",fontSize:13,textAlign:"left"}}>💾 Sao lưu dữ liệu</button>}
             {/* User info + actions */}
             <div style={{background:"rgba(255,255,255,0.05)",borderRadius:8,padding:"8px 10px"}}>
               <div style={{color:"#e0e7ff",fontSize:12,fontWeight:500,marginBottom:2}}>{currentUser.full_name}</div>
@@ -969,7 +999,7 @@ export default function App() {
               {showNotif&&<div style={{position:"absolute",top:36,right:0,width:320,maxHeight:420,overflowY:"auto",background:"#fff",border:"1px solid #e5e7eb",borderRadius:12,boxShadow:"0 8px 24px rgba(0,0,0,0.15)",zIndex:100}}>
                 <div style={{padding:"10px 14px",borderBottom:"1px solid #e5e7eb",fontWeight:600,fontSize:13,display:"flex",justifyContent:"space-between"}}><span>🔔 Thông báo ({totalNotif})</span><button onClick={()=>setShowNotif(false)} style={{background:"none",border:"none",cursor:"pointer",fontSize:16,color:"#9ca3af"}}>✕</button></div>
                 {myRejectedOwn.length>0&&<div><div style={{padding:"8px 14px",background:"#fef2f2",fontSize:11,fontWeight:600,color:"#b91c1c",borderBottom:"1px solid #fecaca"}}>❌ VIỆC TỰ TẠO BỊ TỪ CHỐI ({myRejectedOwn.length})</div>{myRejectedOwn.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer"}}><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.title}</div><div style={{fontSize:11,color:"#b91c1c"}}>{t.create_rejected_by||"Quản lý"}: {t.create_reject_reason}</div></div>)}</div>}
-                {myPendingCreateApprovals?.length>0&&<div><div style={{padding:"8px 14px",background:"#f0fdf4",fontSize:11,fontWeight:600,color:"#15803d",borderBottom:"1px solid #bbf7d0"}}>🆕 VIỆC NHÂN VIÊN TỰ TẠO — CHỜ BẠN DUYỆT ({myPendingCreateApprovals.length})</div>{myPendingCreateApprovals.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#f7fef9"}} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#f7fef9"}><span style={{fontSize:18,flexShrink:0}}>🆕</span><div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.title}</div><div style={{fontSize:11,color:"#15803d"}}>{getEmp(t.eid)?.name||t.created_by_name} tự tạo · Hạn: {fmtDate(t.deadline)} · 👤 Chờ {deptLeaderName(t.dept)} duyệt</div><div style={{display:"flex",gap:6,marginTop:6}}><button onClick={e=>{e.stopPropagation();approveCreateTask(t.id);}} style={{fontSize:11,padding:"4px 10px",border:"none",borderRadius:6,background:"#16a34a",color:"#fff",cursor:"pointer",fontWeight:600}}>✅ Duyệt</button><button onClick={async e=>{e.stopPropagation();const r=await askPrompt("Lý do từ chối (BẮT BUỘC — sẽ được ghi lại làm bằng chứng, tối thiểu 5 ký tự):","");if(r!==null)rejectCreateTask(t.id,r.trim());}} style={{fontSize:11,padding:"4px 10px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",color:"#dc2626",cursor:"pointer"}}>❌ Từ chối</button></div></div></div>)}</div>}
+                {myPendingCreateApprovals?.length>0&&<div><div style={{padding:"8px 14px",background:"#f0fdf4",fontSize:11,fontWeight:600,color:"#15803d",borderBottom:"1px solid #bbf7d0"}}>🆕 VIỆC NHÂN VIÊN TỰ TẠO — CHỜ BẠN DUYỆT ({myPendingCreateApprovals.length})</div>{myPendingCreateApprovals.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#f7fef9"}} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#f7fef9"}><span style={{fontSize:18,flexShrink:0}}>🆕</span><div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.title}</div><div style={{fontSize:11,color:"#15803d"}}>{getEmp(t.eid)?.name||t.created_by_name} tự tạo · Hạn: {fmtDate(t.deadline)} · 👤 Chờ {approverOf(t)} duyệt</div><div style={{display:"flex",gap:6,marginTop:6}}><button onClick={e=>{e.stopPropagation();approveCreateTask(t.id);}} style={{fontSize:11,padding:"4px 10px",border:"none",borderRadius:6,background:"#16a34a",color:"#fff",cursor:"pointer",fontWeight:600}}>✅ Duyệt</button><button onClick={async e=>{e.stopPropagation();const r=await askPrompt("Lý do từ chối (BẮT BUỘC — sẽ được ghi lại làm bằng chứng, tối thiểu 5 ký tự):","");if(r!==null)rejectCreateTask(t.id,r.trim());}} style={{fontSize:11,padding:"4px 10px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",color:"#dc2626",cursor:"pointer"}}>❌ Từ chối</button></div></div></div>)}</div>}
                 {myPendingTaskApprovals.length>0&&<div><div style={{padding:"8px 14px",background:"#fffbeb",fontSize:11,fontWeight:600,color:"#92400e",borderBottom:"1px solid #fde68a"}}>📨 NHIỆM VỤ CHỜ BẠN DUYỆT ({myPendingTaskApprovals.length})</div>{myPendingTaskApprovals.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#fffef5"}} onMouseEnter={e=>e.currentTarget.style.background="#fffbeb"} onMouseLeave={e=>e.currentTarget.style.background="#fffef5"}><span style={{fontSize:18,flexShrink:0}}>📨</span><div><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.reminder_at&&"🔔 "}{t.title}</div><div style={{fontSize:11,color:"#92400e"}}>{t.requested_by} yêu cầu duyệt lúc {t.requested_at}{t.reminder_at&&` · Đã được nhắc lúc ${t.reminder_at}`}</div>{pendingApprovalDays(t)>=2&&<div style={{fontSize:10,color:"#b91c1c",fontWeight:700,marginTop:2}}>⏳ Đã chờ duyệt {pendingApprovalDays(t)} ngày — nên duyệt sớm</div>}</div></div>)}</div>}
                 {myPendingExtRequests.length>0&&<div><div style={{padding:"8px 14px",background:"#eff6ff",fontSize:11,fontWeight:600,color:"#1d4ed8",borderBottom:"1px solid #bfdbfe"}}>📅 ĐỀ XUẤT GIA HẠN CHỜ BẠN DUYỆT ({myPendingExtRequests.length})</div>{myPendingExtRequests.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#f8fbff"}} onMouseEnter={e=>e.currentTarget.style.background="#eff6ff"} onMouseLeave={e=>e.currentTarget.style.background="#f8fbff"}><span style={{fontSize:18,flexShrink:0}}>📅</span><div><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.title}</div><div style={{fontSize:11,color:"#1d4ed8"}}>{t.ext_requested_by} đề xuất gia hạn đến {t.ext_proposed}</div></div></div>)}</div>}
                 {myPendingApprovals.length>0&&<div><div style={{padding:"8px 14px",background:"#fffbeb",fontSize:11,fontWeight:600,color:"#92400e",borderBottom:"1px solid #fde68a"}}>📨 CHỜ DUYỆT HOÀN THÀNH ({myPendingApprovals.length})</div>{myPendingApprovals.map((a,i)=><div key={i} onClick={()=>{setView("othertasks");setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#fffef5"}} onMouseEnter={e=>e.currentTarget.style.background="#fffbeb"} onMouseLeave={e=>e.currentTarget.style.background="#fffef5"}><span style={{fontSize:18,flexShrink:0}}>📨</span><div><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{a.taskName}</div><div style={{fontSize:11,color:"#92400e"}}>Bước: {a.content} · {a.requested_by} yêu cầu duyệt</div></div></div>)}</div>}
@@ -1019,7 +1049,7 @@ export default function App() {
               stats={stats} statsW={statsW} deptChart={deptChart} pendingCreateTasks={pendingCreateTasks} deptOverseerName={deptOverseerName} myOverseenDepts={myOverseenDepts}
               myTasks={myTasks} myWorkList={myWorkList} myWorkloadCompare={myWorkloadCompare} myDoneList={myDoneList} myTrend={myTrend}
               atRiskTasks={atRiskTasks} weeklyDigest={weeklyDigest} watchList={watchList} dataHealth={dataHealth} execNarrative={execNarrative} lateInsights={lateInsights}
-              computed={computed} overloadedEmps={overloadedEmps}
+              approverOf={approverOf} computed={computed} overloadedEmps={overloadedEmps}
               dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo}
               overloadThreshold={overloadThreshold} setOverloadThreshold={setOverloadThreshold}
               kpiOnTime={kpiOnTime} setKpiOnTime={saveKpiOnTime}
@@ -1043,7 +1073,7 @@ export default function App() {
               unratedTasks={unratedTasks} unreadCommentTasks={unreadCommentTasks}
               myPendingApprovals={myPendingApprovals}
               myPendingProjectSteps={myPendingProjectSteps} myPendingProjectExt={myPendingProjectExt} myPendingProjectStepExt={myPendingProjectStepExt}
-              getEmp={getEmp} deptLeaderName={deptLeaderName}
+              getEmp={getEmp} approverOf={approverOf}
               onOpenTask={t=>{setModal(t);loadComments(t.id);}}
               onOpenOtherTask={id=>{setView("othertasks");setPendingOpenOtherTaskId(id);}}
               onOpenProject={id=>{setView("investment");setPendingOpenProjectId(id);}}
@@ -1114,7 +1144,7 @@ export default function App() {
               repStats={repStats} repStatsPrev={repStatsPrev} repTasks={repTasks} repDeptData={repDeptData} repEmpData={repEmpData} repMonthTrend={repMonthTrend}
               leaderboard={leaderboard} managerBoard={managerBoard} managerLeaderboard={managerLeaderboard}
               lateReasonStats={lateReasonStats}
-              getEmp={getEmp} setModal={setModal} loadComments={loadComments} deptLeaderName={deptLeaderName} hideApprovers={(users||[]).filter(u=>u.role==="admin").map(u=>u.full_name).filter(Boolean)}
+              getEmp={getEmp} setModal={setModal} loadComments={loadComments} approverOf={approverOf} hideApprovers={(users||[]).filter(u=>u.role==="admin").map(u=>u.full_name).filter(Boolean)}
               canExec={true} myEid={currentUser?.employee_id} rejectedCreateTasks={rejectedCreateTasks} computed={computedGlobal} monthlyScores={monthlyScores} hoursInfo={hoursInfo} kpiLeave={kpiLeave} kpiGlobal={kpiGlobal} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} overloadThreshold={overloadThreshold} kpiOnTime={kpiOnTime}
             />
           )}
@@ -1125,7 +1155,7 @@ export default function App() {
 
           {/* QL NHÂN SỰ */}
           {view==="employees"&&(
-            <Personnel {...personnelProps()} />
+            <Personnel key={personnelTab||"p"} {...personnelProps()} />
           )}
           {view==="workload"&&(
             <WorkloadPage {...personnelProps()} />
@@ -1136,13 +1166,13 @@ export default function App() {
             </Suspense>
           )}
           {view==="investment"&&(
-            <Investment currentUser={currentUser} employees={employees} users={users} getEmp={getEmp} isMobile={isMobile} inp={inp} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} showToast={showToast} onScoringChange={refreshScoringData} openProjectId={pendingOpenProjectId} onProjectOpened={()=>setPendingOpenProjectId(null)}/>
+            <Investment catalog={kpiCatalog} currentUser={currentUser} employees={employees} users={users} getEmp={getEmp} isMobile={isMobile} inp={inp} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} showToast={showToast} onScoringChange={refreshScoringData} openProjectId={pendingOpenProjectId} onProjectOpened={()=>setPendingOpenProjectId(null)}/>
           )}
           {view==="othertasks"&&(
-            <OtherTasks catalog={kpiCatalog} kpiCfg={kpiCfgFor(kpiVersions,new Date().getFullYear(),new Date().getMonth()+1)} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} tasksData={otherTasks} setTasksData={setOtherTasks} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} openTaskId={pendingOpenOtherTaskId} onTaskOpened={()=>setPendingOpenOtherTaskId(null)}/>
+            <OtherTasks catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} tasksData={otherTasks} setTasksData={setOtherTasks} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} openTaskId={pendingOpenOtherTaskId} onTaskOpened={()=>setPendingOpenOtherTaskId(null)}/>
           )}
           {view==="supportcases"&&(
-            <SupportCases currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} onScoringChange={refreshScoringData} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles}/>
+            <SupportCases catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} onScoringChange={refreshScoringData} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles}/>
           )}
           {view==="feedback"&&(
             <Feedback currentUser={currentUser} isMobile={isMobile} inp={inp} showToast={showToast} canManage={["admin","director"].includes(currentUser?.role)}/>
@@ -1458,7 +1488,7 @@ export default function App() {
                     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Phòng ban</label>{canSeeAll?<select value={templateForm.data.dept} onChange={e=>{const f=(employees||[]).find(emp=>emp.dept===e.target.value);setTemplateForm(tf=>({...tf,data:{...tf.data,dept:e.target.value,eid:f?.id||""}}));}} style={inp}>{DEPTS.map(d=><option key={d} value={d}>{deptLabel(d)}</option>)}</select>:<div style={{...inp,background:"#f9fafb"}}>{templateForm.data.dept}</div>}</div>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Giao cho *</label><select value={templateForm.data.eid} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,eid:e.target.value}}))} style={inp}>{(employees||[]).filter(e=>e.dept===templateForm.data.dept&&isAssignable(e)).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
-                      {recurringTemplates.some(t=>"catalog_code" in t)&&<div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Sản phẩm chuẩn (mỗi lượt tính theo hệ số sản phẩm)</label><CatalogPicker items={kpiCatalog} dept={templateForm.data.dept} value={templateForm.data.catalog_code} inp={inp} onPick={it=>setTemplateForm(f=>({...f,data:{...f.data,catalog_code:it?it.code:null}}))}/></div>}
+                      {templateColOk&&<div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Sản phẩm trong Bảng KPI (mỗi lượt tính theo hệ số sản phẩm; chưa gắn = chưa tính điểm)</label><CatalogPicker items={kpiCatalog} dept={templateForm.data.dept} value={templateForm.data.catalog_code} inp={inp} onPick={it=>setTemplateForm(f=>({...f,data:{...f.data,catalog_code:it?it.code:null}}))}/></div>}
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Tần suất</label><select value={templateForm.data.frequency} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,frequency:e.target.value}}))} style={inp}>{FREQUENCIES.map(f=><option key={f.value} value={f.value}>{f.label}</option>)}</select></div>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Hạn chót (ngày sau khi tạo)</label>{templateForm.data.frequency==="daily"?<div style={{...inp,background:"#f9fafb",color:"#6b7280"}} title="Nhiệm vụ hàng ngày luôn có hạn là ngày hôm sau">Ngày hôm sau 🔒</div>:<input type="number" min={1} max={90} value={templateForm.data.deadline_days} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,deadline_days:Number(e.target.value)}}))} style={inp}/>}</div>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Ưu tiên</label><select value={templateForm.data.prio} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,prio:e.target.value}}))} style={inp}><option value="high">Cao</option><option value="medium">Trung bình</option><option value="low">Thấp</option></select></div>
@@ -1497,7 +1527,7 @@ export default function App() {
       )}
 
       {/* Task form */}
-      {taskForm&&(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:50,padding:isMobile?"12px 8px":16}}><div style={{background:"#fff",borderRadius:12,width:"100%",maxWidth:520,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 8px 32px rgba(0,0,0,0.18)"}}><div style={{padding:"14px 18px",borderBottom:"1px solid #e5e7eb",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,background:"#fff",zIndex:1}}><span style={{fontWeight:600,fontSize:15}}>{taskForm.editId?"Chỉnh sửa":"Tạo nhiệm vụ mới"}{pendingDocLink&&<span style={{marginLeft:8,fontSize:11,background:"#eef2ff",color:"#4338ca",padding:"2px 8px",borderRadius:8,fontWeight:500}}>🔗 Từ văn bản</span>}</span><button onClick={()=>setTaskForm(null)} style={{background:"none",border:"none",cursor:"pointer",fontSize:20,color:"#9ca3af"}}>✕</button></div><div style={{padding:18,display:"flex",flexDirection:"column",gap:14}}>{canSelfCreate&&!canCreate&&<div style={{background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 12px",fontSize:12,color:"#1e40af",lineHeight:1.5}}>ℹ️ Việc bạn <b>tự tạo</b> sẽ được giao cho chính bạn và do <b>Trưởng/Phó phòng</b> ghi nhận, duyệt hoàn thành & chấm điểm.</div>}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Tiêu đề *</label><input value={taskForm.data.title} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,title:e.target.value}}))} placeholder="Nhập tiêu đề..." style={inp}/></div><TaskKpiFields items={kpiCatalog} dept={taskForm.data.dept} data={taskForm.data} cfg={kpiCfgFor(kpiVersions,new Date().getFullYear(),new Date().getMonth()+1)} groupOk={groupColOk} inp={inp} patch={pt=>setTaskForm(f=>({...f,data:{...f.data,...pt}}))}/><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Mô tả</label><textarea value={taskForm.data.description} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,description:e.target.value}}))} rows={2} style={{...inp,resize:"vertical"}}/></div><TaskAIAssist taskForm={taskForm} setTaskForm={setTaskForm} todayStr={todayStr} deadlineEditable={deadlineEditable} pool={completedPool} inp={inp}/><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Phòng ban</label>{canAssignAllDepts?<select value={taskForm.data.dept} onChange={e=>changeTaskDept(e.target.value)} style={inp}>{DEPTS.map(d=><option key={d} value={d}>{deptLabel(d)}</option>)}</select>:<div style={{...inp,background:"#f9fafb"}}>{taskForm.data.dept}</div>}</div><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Giao cho</label>{canSelfCreate&&!canCreate?<div style={{...inp,background:"#f9fafb",color:"#374151",display:"flex",alignItems:"center",gap:6}}>👤 {getEmp(currentUser.employee_id)?.name||"Bạn"} <span style={{color:"#9ca3af",fontSize:11}}>(chính bạn)</span></div>:<><select value={taskForm.data.eid} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,eid:e.target.value}}))} style={inp}>{(employees||[]).filter(e=>e.dept===taskForm.data.dept&&isAssignable(e)).map(e=>{const l=activeLoadByEid[e.id];return <option key={e.id} value={e.id}>{e.name}{l?` — ${l.count} việc`:" — rảnh"}{(()=>{const m=monthLoadInfo(e.id);return m.ratio?` · tháng này ×${String(m.ratio).replace(".",",")}`:"";})()}</option>;})}</select>{(()=>{const l=activeLoadByEid[taskForm.data.eid];const over=l&&l.w>=overloadThreshold;return <div style={{fontSize:11,marginTop:4,color:over?"#b91c1c":"#6b7280",fontWeight:over?600:400}}>{over?"🔥 ":"📋 "}{l?`Đang mở: ${l.count} việc (≈${l.w} quy đổi)`:"Chưa có việc nào đang mở"}{over?" — đã quá tải!":""}</div>;})()}{(()=>{const m=monthLoadInfo(taskForm.data.eid);if(!m.ratio)return null;const hi=m.ratio>=1.3;return <div style={{fontSize:11,marginTop:2,color:hi?"#b45309":"#6b7280",fontWeight:hi?600:400}}>⚖️ Khối lượng tháng này: {m.load} quy đổi = ×{String(m.ratio).replace(".",",")} trung vị cùng phòng ({m.median}){hi?" — cao hơn nhiều so với đồng nghiệp, cân nhắc giao cho người khác":""}</div>;})()}</>}</div><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Ưu tiên</label><select value={taskForm.data.prio} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,prio:e.target.value}}))} style={inp}><option value="high">Cao</option><option value="medium">Trung bình</option><option value="low">Thấp</option></select></div><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Hạn chót *</label>{deadlineEditable?<ViDate value={taskForm.data.deadline} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,deadline:e.target.value}}))} style={inp}/>:<div style={{...inp,background:"#f9fafb",color:"#6b7280"}} title="Chỉ người giao việc mới đổi được hạn chót">{taskForm.data.deadline} 🔒</div>}</div></div>{canCreate&&(()=>{const sug=suggestAssignee(taskForm.data.dept);const rel=empReliability[taskForm.data.eid];const dl=taskForm.data.deadline?Math.ceil((new Date(new Date(taskForm.data.deadline).setHours(0,0,0,0))-new Date(new Date().setHours(0,0,0,0)))/86400000):null;const tight=rel?.avgDays!=null&&dl!=null&&dl<rel.avgDays;if((!sug||sug.e.id===taskForm.data.eid)&&rel?.avgDays==null)return null;return <div style={{background:"#f0f9ff",border:"1px solid #bae6fd",borderRadius:8,padding:"8px 12px",fontSize:12,color:"#075985",lineHeight:1.7}}>{sug&&sug.e.id!==taskForm.data.eid&&<div>💡 Gợi ý người nhận: <b>{sug.e.name}</b> — đang rảnh ({sug.load} quy đổi){sug.onTime!=null?`, đúng hạn ${sug.onTime}%`:""} <button type="button" onClick={()=>setTaskForm(f=>({...f,data:{...f.data,eid:sug.e.id}}))} style={{marginLeft:4,background:"none",border:"none",color:"#0369a1",textDecoration:"underline",cursor:"pointer",fontSize:12,fontWeight:600}}>Chọn</button></div>}{rel?.avgDays!=null&&<div>⏱ {getEmp(taskForm.data.eid)?.name} thường hoàn thành ~{rel.avgDays} ngày{dl!=null?` · hạn hiện còn ${dl} ngày`:""}{tight?" — hơi gấp, cân nhắc nới hạn":""}.</div>}</div>;})()}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>⛓ Chờ việc hoàn thành trước (tùy chọn)</label><select value={taskForm.data.depends_on||""} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,depends_on:e.target.value}}))} style={inp}><option value="">— Không phụ thuộc —</option>{(tasks||[]).filter(t=>!t.deleted&&t.dept===taskForm.data.dept&&t.id!==taskForm.editId&&!t.completed).map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></div><ProgressBar value={taskForm.data.progress||0} editable onChange={v=>setTaskForm(f=>({...f,data:{...f.data,progress:v}}))}/>{!(canSelfCreate&&!canCreate)&&<div style={{border:"1px solid #e5e7eb",borderRadius:10,overflow:"hidden"}}><div style={{padding:"10px 14px",background:"#f8fafc",borderBottom:"1px solid #e5e7eb",display:"flex",alignItems:"center",gap:6}}><span>👥</span><span style={{fontWeight:500,fontSize:13}}>Phối hợp</span>{parseJSON(taskForm.data.collab_eids,[]).length>0&&<span style={{background:"#dcfce7",color:"#15803d",fontSize:11,padding:"1px 8px",borderRadius:10}}>{parseJSON(taskForm.data.collab_eids,[]).length}</span>}</div><div style={{padding:12}}>{(canAssignAllDepts?DEPTS:[userDept].filter(Boolean)).map(dept=>(<div key={dept} style={{marginBottom:10}}><div style={{fontSize:11,fontWeight:600,color:DEPT_COLOR[dept],marginBottom:6}}>{dept}</div><div style={{display:"flex",flexWrap:"wrap",gap:6}}>{deptEmps(dept).filter(isAssignable).map(emp=>{const sel=parseJSON(taskForm.data.collab_eids,[]).includes(emp.id);const isAss=taskForm.data.eid===emp.id;return(<button key={emp.id} disabled={isAss} onClick={()=>toggleCollab(emp.id)} style={{padding:"4px 10px",border:"1.5px solid "+(sel?DEPT_COLOR[dept]:"#e5e7eb"),borderRadius:20,background:sel?DEPT_COLOR[dept]+"18":"#fff",color:sel?DEPT_COLOR[dept]:"#6b7280",cursor:isAss?"default":"pointer",fontSize:12,fontWeight:sel?600:400,opacity:isAss?0.4:1}}>{sel&&"✓ "}{emp.name}{isAss&&" (chính)"}</button>);})}</div></div>))}{parseJSON(taskForm.data.collab_eids,[]).length>0&&<div style={{marginTop:8,paddingTop:8,borderTop:"1px dashed #e5e7eb"}}><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Ghi chú</label><input value={taskForm.data.collab_note||""} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,collab_note:e.target.value}}))} placeholder="Nội dung phối hợp..." style={inp}/></div>}</div></div>}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:6}}>📎 Đính kèm file</label><label style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",border:"1.5px dashed #d1d5db",borderRadius:8,cursor:"pointer",background:"#f9fafb",fontSize:13,color:"#6b7280"}}><span>🗂️</span><span>{uploadingFiles?"Đang upload...":"Chọn file…"}</span><input type="file" multiple style={{display:"none"}} disabled={uploadingFiles} onChange={async e=>{const files=Array.from(e.target.files);if(!files.length)return;const ex=parseJSON(taskForm.data.attachments,[]);const up=await uploadFiles(files,ex);setTaskForm(f=>({...f,data:{...f.data,attachments:JSON.stringify(up)}}));e.target.value="";}}/>
+      {taskForm&&(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:50,padding:isMobile?"12px 8px":16}}><div style={{background:"#fff",borderRadius:12,width:"100%",maxWidth:520,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 8px 32px rgba(0,0,0,0.18)"}}><div style={{padding:"14px 18px",borderBottom:"1px solid #e5e7eb",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,background:"#fff",zIndex:1}}><span style={{fontWeight:600,fontSize:15}}>{taskForm.editId?"Chỉnh sửa":"Tạo nhiệm vụ mới"}{pendingDocLink&&<span style={{marginLeft:8,fontSize:11,background:"#eef2ff",color:"#4338ca",padding:"2px 8px",borderRadius:8,fontWeight:500}}>🔗 Từ văn bản</span>}</span><button onClick={()=>setTaskForm(null)} style={{background:"none",border:"none",cursor:"pointer",fontSize:20,color:"#9ca3af"}}>✕</button></div><div style={{padding:18,display:"flex",flexDirection:"column",gap:14}}>{canSelfCreate&&!canCreate&&<div style={{background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 12px",fontSize:12,color:"#1e40af",lineHeight:1.5}}>ℹ️ Việc bạn <b>tự tạo</b> sẽ được giao cho chính bạn và do <b>Trưởng/Phó phòng</b> ghi nhận, duyệt hoàn thành & chấm điểm.</div>}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Tiêu đề *</label><input value={taskForm.data.title} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,title:e.target.value}}))} placeholder="Nhập tiêu đề..." style={inp}/></div>{kpiEditable&&<TaskKpiFields items={kpiCatalog} dept={taskForm.data.dept} data={taskForm.data} groupOk={groupColOk} inp={inp} patch={pt=>setTaskForm(f=>({...f,data:{...f.data,...pt}}))}/>}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Mô tả</label><textarea value={taskForm.data.description} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,description:e.target.value}}))} rows={2} style={{...inp,resize:"vertical"}}/></div><TaskAIAssist taskForm={taskForm} setTaskForm={setTaskForm} todayStr={todayStr} deadlineEditable={deadlineEditable} pool={completedPool} inp={inp}/><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Phòng ban</label>{canAssignAllDepts?<select value={taskForm.data.dept} onChange={e=>changeTaskDept(e.target.value)} style={inp}>{DEPTS.map(d=><option key={d} value={d}>{deptLabel(d)}</option>)}</select>:<div style={{...inp,background:"#f9fafb"}}>{taskForm.data.dept}</div>}</div><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Giao cho</label>{canSelfCreate&&!canCreate?<div style={{...inp,background:"#f9fafb",color:"#374151",display:"flex",alignItems:"center",gap:6}}>👤 {getEmp(currentUser.employee_id)?.name||"Bạn"} <span style={{color:"#9ca3af",fontSize:11}}>(chính bạn)</span></div>:<><select value={taskForm.data.eid} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,eid:e.target.value}}))} style={inp}>{(employees||[]).filter(e=>e.dept===taskForm.data.dept&&isAssignable(e)).map(e=>{const l=activeLoadByEid[e.id];return <option key={e.id} value={e.id}>{e.name}{l?` — ${l.count} việc`:" — rảnh"}{(()=>{const m=monthLoadInfo(e.id);return m.ratio?` · tháng này ×${String(m.ratio).replace(".",",")}`:"";})()}</option>;})}</select>{(()=>{const l=activeLoadByEid[taskForm.data.eid];const over=l&&l.main>=overloadThreshold;return <div style={{fontSize:11,marginTop:4,color:over?"#b91c1c":"#6b7280",fontWeight:over?600:400}}>{over?"🔥 ":"📋 "}{l?`Đang mở: ${l.count} việc (≈${l.w} quy đổi)`:"Chưa có việc nào đang mở"}{over?" — đã quá tải!":""}</div>;})()}{(()=>{const m=monthLoadInfo(taskForm.data.eid);if(!m.ratio)return null;const hi=m.ratio>=1.3;return <div style={{fontSize:11,marginTop:2,color:hi?"#b45309":"#6b7280",fontWeight:hi?600:400}}>⚖️ Khối lượng tháng này: {m.load} quy đổi = ×{String(m.ratio).replace(".",",")} trung vị cùng phòng ({m.median}){hi?" — cao hơn nhiều so với đồng nghiệp, cân nhắc giao cho người khác":""}</div>;})()}</>}</div><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Ưu tiên</label><select value={taskForm.data.prio} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,prio:e.target.value}}))} style={inp}><option value="high">Cao</option><option value="medium">Trung bình</option><option value="low">Thấp</option></select></div><div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Hạn chót *</label>{deadlineEditable?<ViDate value={taskForm.data.deadline} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,deadline:e.target.value}}))} style={inp}/>:<div style={{...inp,background:"#f9fafb",color:"#6b7280"}} title="Chỉ người giao việc mới đổi được hạn chót">{taskForm.data.deadline} 🔒</div>}</div></div>{canCreate&&(()=>{const sug=suggestAssignee(taskForm.data.dept);const rel=empReliability[taskForm.data.eid];const dl=taskForm.data.deadline?Math.ceil((new Date(new Date(taskForm.data.deadline).setHours(0,0,0,0))-new Date(new Date().setHours(0,0,0,0)))/86400000):null;const tight=rel?.avgDays!=null&&dl!=null&&dl<rel.avgDays;if((!sug||sug.e.id===taskForm.data.eid)&&rel?.avgDays==null)return null;return <div style={{background:"#f0f9ff",border:"1px solid #bae6fd",borderRadius:8,padding:"8px 12px",fontSize:12,color:"#075985",lineHeight:1.7}}>{sug&&sug.e.id!==taskForm.data.eid&&<div>💡 Gợi ý người nhận: <b>{sug.e.name}</b> — đang rảnh ({sug.load} quy đổi){sug.onTime!=null?`, đúng hạn ${sug.onTime}%`:""} <button type="button" onClick={()=>setTaskForm(f=>({...f,data:{...f.data,eid:sug.e.id}}))} style={{marginLeft:4,background:"none",border:"none",color:"#0369a1",textDecoration:"underline",cursor:"pointer",fontSize:12,fontWeight:600}}>Chọn</button></div>}{rel?.avgDays!=null&&<div>⏱ {getEmp(taskForm.data.eid)?.name} thường hoàn thành ~{rel.avgDays} ngày{dl!=null?` · hạn hiện còn ${dl} ngày`:""}{tight?" — hơi gấp, cân nhắc nới hạn":""}.</div>}</div>;})()}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>⛓ Chờ việc hoàn thành trước (tùy chọn)</label><select value={taskForm.data.depends_on||""} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,depends_on:e.target.value}}))} style={inp}><option value="">— Không phụ thuộc —</option>{(tasks||[]).filter(t=>!t.deleted&&t.dept===taskForm.data.dept&&t.id!==taskForm.editId&&!t.completed).map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></div><ProgressBar value={taskForm.data.progress||0} editable onChange={v=>setTaskForm(f=>({...f,data:{...f.data,progress:v}}))}/>{!(canSelfCreate&&!canCreate)&&<div style={{border:"1px solid #e5e7eb",borderRadius:10,overflow:"hidden"}}><div style={{padding:"10px 14px",background:"#f8fafc",borderBottom:"1px solid #e5e7eb",display:"flex",alignItems:"center",gap:6}}><span>👥</span><span style={{fontWeight:500,fontSize:13}}>Phối hợp</span>{parseJSON(taskForm.data.collab_eids,[]).length>0&&<span style={{background:"#dcfce7",color:"#15803d",fontSize:11,padding:"1px 8px",borderRadius:10}}>{parseJSON(taskForm.data.collab_eids,[]).length}</span>}</div><div style={{padding:12}}>{(canAssignAllDepts?DEPTS:[userDept].filter(Boolean)).map(dept=>(<div key={dept} style={{marginBottom:10}}><div style={{fontSize:11,fontWeight:600,color:DEPT_COLOR[dept],marginBottom:6}}>{dept}</div><div style={{display:"flex",flexWrap:"wrap",gap:6}}>{deptEmps(dept).filter(isAssignable).map(emp=>{const sel=parseJSON(taskForm.data.collab_eids,[]).includes(emp.id);const isAss=taskForm.data.eid===emp.id;return(<button key={emp.id} disabled={isAss} onClick={()=>toggleCollab(emp.id)} style={{padding:"4px 10px",border:"1.5px solid "+(sel?DEPT_COLOR[dept]:"#e5e7eb"),borderRadius:20,background:sel?DEPT_COLOR[dept]+"18":"#fff",color:sel?DEPT_COLOR[dept]:"#6b7280",cursor:isAss?"default":"pointer",fontSize:12,fontWeight:sel?600:400,opacity:isAss?0.4:1}}>{sel&&"✓ "}{emp.name}{isAss&&" (chính)"}</button>);})}</div></div>))}{parseJSON(taskForm.data.collab_eids,[]).length>0&&<div style={{marginTop:8,paddingTop:8,borderTop:"1px dashed #e5e7eb"}}><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Ghi chú</label><input value={taskForm.data.collab_note||""} onChange={e=>setTaskForm(f=>({...f,data:{...f.data,collab_note:e.target.value}}))} placeholder="Nội dung phối hợp..." style={inp}/></div>}</div></div>}<div><label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:6}}>📎 Đính kèm file</label><label style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",border:"1.5px dashed #d1d5db",borderRadius:8,cursor:"pointer",background:"#f9fafb",fontSize:13,color:"#6b7280"}}><span>🗂️</span><span>{uploadingFiles?"Đang upload...":"Chọn file…"}</span><input type="file" multiple style={{display:"none"}} disabled={uploadingFiles} onChange={async e=>{const files=Array.from(e.target.files);if(!files.length)return;const ex=parseJSON(taskForm.data.attachments,[]);const up=await uploadFiles(files,ex);setTaskForm(f=>({...f,data:{...f.data,attachments:JSON.stringify(up)}}));e.target.value="";}}/>
               </label>{parseJSON(taskForm.data.attachments,[]).length>0&&<div style={{marginTop:8,display:"flex",flexDirection:"column",gap:4}}>{parseJSON(taskForm.data.attachments,[]).map((att,i)=>(<div key={i} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"6px 10px",background:"#f1f5f9",borderRadius:6,fontSize:12}}><span>{att.url&&att.url.startsWith("http")&&!att.url.includes("supabase")?"🔗":getFileIcon(att.name)} {att.name}</span><button onClick={()=>{const a=parseJSON(taskForm.data.attachments,[]);a.splice(i,1);setTaskForm(f=>({...f,data:{...f.data,attachments:JSON.stringify(a)}}));}} style={{background:"none",border:"none",cursor:"pointer",color:"#dc2626",fontSize:14}}>✕</button></div>))}</div>}
               <div style={{marginTop:10,padding:"10px 12px",background:"#f8fafc",border:"1px solid #e5e7eb",borderRadius:8}}><div style={{fontSize:12,color:"#6b7280",marginBottom:6,display:"flex",alignItems:"center",gap:6}}>🔗 Hoặc dán link tài liệu (iDesk, Drive…)</div><div style={{display:"flex",gap:6,flexDirection:isMobile?"column":"row"}}><input value={linkInput.name} onChange={e=>setLinkInput(p=>({...p,name:e.target.value}))} placeholder="Tên tài liệu" style={{...inp,flex:1}}/><input value={linkInput.url} onChange={e=>setLinkInput(p=>({...p,url:e.target.value}))} placeholder="https://idesk..." style={{...inp,flex:2}}/><button onClick={()=>{if(!linkInput.url.trim())return;const url=linkInput.url.trim();const name=linkInput.name.trim()||url.split("/").pop()||"Tài liệu";const a=parseJSON(taskForm.data.attachments,[]);a.push({name,url});setTaskForm(f=>({...f,data:{...f.data,attachments:JSON.stringify(a)}}));setLinkInput({name:"",url:""});}} style={{padding:"8px 14px",background:"#0ea5e9",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:13,flexShrink:0}}>+ Thêm link</button></div></div></div></div><div style={{padding:"12px 18px",borderTop:"1px solid #e5e7eb",display:"flex",justifyContent:"flex-end",gap:8,position:"sticky",bottom:0,background:"#fff"}}><button onClick={()=>{setTaskForm(null);setPendingDocLink(null);}} style={{padding:"7px 16px",border:"1px solid #d1d5db",borderRadius:7,background:"none",cursor:"pointer",fontSize:13}}>Hủy</button><button onClick={submitTask} disabled={saving||uploadingFiles} style={{padding:"7px 16px",background:"#4f46e5",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:13}}>{saving?"Đang lưu…":taskForm.editId?"Cập nhật":"Tạo nhiệm vụ"}</button></div></div></div>)}
 

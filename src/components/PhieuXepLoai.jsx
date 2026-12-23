@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { GRADE_MINS, inGradingScope, deptLabel, wasActiveIn } from "../constants";
 import { aggregateCommon, officialCommon, buildTaskSections, buildLeaderTask, isLeaderRole, LEADER_SECTIONS, TASK_SECTIONS, autoNotes, monthFromSnapshot, buildPhieuBody, wrapHtml } from "../phieuXepLoai";
-import { parseJSON } from "../helpers";
+import { parseJSON, yearOptions } from "../helpers";
 
 const FULL = ["admin", "director"], LEADS = ["manager", "deputy_manager", "manager_hcth"];
 const MGR_EMP = ["Trưởng phòng", "Phó trưởng phòng"];
@@ -81,7 +81,7 @@ export default function PhieuXepLoai({ employees, currentUser, kpiCommon, saveKp
         Tự dựng theo mẫu của đơn vị từ dữ liệu trong phần mềm: tiêu chí chung (điểm đã chấm), kết quả nhiệm vụ (số lượng/chất lượng/tiến độ từng tháng), ưu điểm – hạn chế – hướng khắc phục gợi ý từ số liệu. Tháng đã chốt sổ lấy theo số trong sổ; tháng chưa chốt lấy số hiện tại. Tải file Word để chỉnh sửa, ký tên.
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
-        <label style={{ fontSize: 12.5 }}>Năm: <select value={year} onChange={e => setYear(Number(e.target.value))} style={{ ...inp, width: 90, display: "inline-block" }}>{[2026, 2027, 2028].map(y => <option key={y}>{y}</option>)}</select></label>
+        <label style={{ fontSize: 12.5 }}>Năm: <select value={year} onChange={e => setYear(Number(e.target.value))} style={{ ...inp, width: 90, display: "inline-block" }}>{yearOptions(2026).map(y => <option key={y}>{y}</option>)}</select></label>
         <label style={{ fontSize: 12.5 }}>Phạm vi: <select value={scope} onChange={e => setScope(e.target.value)} style={{ ...inp, width: 150, display: "inline-block" }}>
           <option value="one">Một người</option>{(isLead || isFull) && <option value="dept">Cả phòng</option>}{isFull && <option value="all">Toàn đơn vị</option>}
         </select></label>

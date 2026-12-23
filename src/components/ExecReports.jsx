@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { DEPTS, DEPT_COLOR, deptLabel, VI_MONTHS, RATING, GRADING_START, GRADE_MINS, inGradingScope } from "../constants";
-import { isCompletedStatus, parseNowStr, fmtDate } from "../helpers";
+import { isCompletedStatus, parseNowStr, fmtDate, yearOptions } from "../helpers";
 import { ViDate } from "./ViDate";
 import { askConfirm } from "../dialog";
 import { excellentHoursCheck } from "../workHours";
@@ -79,7 +79,7 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
       <select value={gPeriod} onChange={e => setGPeriod(e.target.value)} style={{ ...inp, width: "auto", padding: "6px 10px" }}>
         <option value="q1">Quý 1</option><option value="q2">Quý 2</option><option value="q3">Quý 3</option><option value="q4">Quý 4</option><option value="year">Cả năm</option>
       </select>
-      <select value={gYear} onChange={e => setGYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{[2024,2025,2026,2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+      <select value={gYear} onChange={e => setGYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
       {rows.length > 0 && <button onClick={printSheet} style={{ padding: "6px 14px", border: "1px solid #fca5a5", borderRadius: 7, background: "#fef2f2", cursor: "pointer", fontSize: 12, color: "#dc2626", fontWeight: 500 }}>🖨 In phiếu xếp loại</button>}
     </div>
 
@@ -92,10 +92,10 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", borderTop: "1px dashed #e5e7eb", paddingTop: 10 }}>
         <span style={{ fontSize: 12, color: "#6b7280" }}>Chốt sổ / chốt lại:</span>
         <select value={snapMonth} onChange={e => setSnapMonth(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "5px 8px", fontSize: 12 }}>{VI_MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}</select>
-        <select value={snapYear} onChange={e => setSnapYear(Number(e.target.value))} style={{ ...inp, width: 84, padding: "5px 8px", fontSize: 12 }}>{[2024,2025,2026,2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+        <select value={snapYear} onChange={e => setSnapYear(Number(e.target.value))} style={{ ...inp, width: 84, padding: "5px 8px", fontSize: 12 }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
         <button onClick={doSnapshot} disabled={snapping} style={{ padding: "5px 14px", border: "none", borderRadius: 7, background: snapping ? "#d1d5db" : "#4f46e5", color: "#fff", cursor: snapping ? "not-allowed" : "pointer", fontSize: 12, fontWeight: 600 }}>{snapping ? "Đang chốt…" : "📌 Chốt sổ"}</button>
         <button onClick={doSyncMgr} disabled={syncing} title="Cập nhật điểm điều hành (Trưởng/Phó phòng) cho MỌI tháng đã chốt theo công thức mới — giữ nguyên điểm nhân viên" style={{ padding: "5px 14px", border: "1px solid #0ea5e9", borderRadius: 7, background: syncing ? "#e5e7eb" : "#f0f9ff", color: "#075985", cursor: syncing ? "not-allowed" : "pointer", fontSize: 12, fontWeight: 600 }}>{syncing ? "Đang đồng bộ…" : "🏛️ Đồng bộ điểm điều hành"}</button>
-        <span style={{ fontSize: 11, color: "#9ca3af" }}>Tháng vừa kết thúc được tự chốt khi BGĐ/Admin đăng nhập, chỉ khi lãnh đạo Trung tâm đã chấm đủ tiêu chí chung và không còn việc chờ duyệt; chốt lại sẽ ghi đè theo dữ liệu hiện tại. Nút <b>Đồng bộ điểm điều hành</b> chỉ cập nhật dòng TP/PP cho các tháng đã chốt trước khi có công thức điều hành.</span>
+        <span style={{ fontSize: 11, color: "#9ca3af" }}>Tháng vừa kết thúc được tự chốt khi BGĐ/Admin đăng nhập, chỉ khi lãnh đạo Trung tâm đã chấm đủ tiêu chí chung không còn việc chờ duyệt và mọi việc trong tháng đã gắn sản phẩm Bảng KPI; chốt lại sẽ ghi đè theo dữ liệu hiện tại. Nút <b>Đồng bộ điểm điều hành</b> chỉ cập nhật dòng TP/PP cho các tháng đã chốt trước khi có công thức điều hành.</span>
       </div>
       ) : (
       <div style={{ borderTop: "1px dashed #e5e7eb", paddingTop: 10, fontSize: 11, color: "#9ca3af" }}>Sổ điểm do Ban Giám đốc/Quản trị viên chốt hàng tháng. Bạn xem được kết quả đã chốt bên dưới.</div>
@@ -127,7 +127,7 @@ export function GradingTab({ isMobile, inp, monthlyScores, snapshotMonth, syncMa
 }
 
 // ═════════ TAB "ĐIỀU HÀNH" — góc nhìn BGĐ toàn đơn vị ═════════
-export function ExecTab({ isMobile, computed, getEmp, setModal, loadComments, overloadThreshold = 5, deptLeaderName, hideApprovers = [] }) {
+export function ExecTab({ isMobile, computed, getEmp, setModal, loadComments, overloadThreshold = 5, approverOf, hideApprovers = [] }) {
   const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
 
   // So sánh tỷ lệ hoàn thành liên tháng giữa các phòng (6 tháng gần nhất)
@@ -164,16 +164,15 @@ export function ExecTab({ isMobile, computed, getEmp, setModal, loadComments, ov
       }
       if (t.status === "pending_approval") {
         // Người DUYỆT (đang treo) = người có thẩm quyền duyệt việc này:
-        //  - việc nhân viên TỰ TẠO → Trưởng phòng của phòng đó (KHÔNG phải người tạo — họ là người xin duyệt);
-        //  - việc thường → người giao việc (created_by_name), hoặc người đã chuyển tiếp.
-        const owner = t.self_created ? (deptLeaderName ? deptLeaderName(t.dept) : null) : (t.forwarded_by || t.created_by_name);
-        if (owner && owner !== "chưa có lãnh đạo phòng") ensure(owner).pending++;
+        // (việc của Phó → Trưởng phòng, việc của Trưởng → Ban Giám đốc; quy tắc ở approvalRules.js)
+        const owner = approverOf?.(t);
+        if (owner) ensure(owner).pending++;
       }
     }
     const hide = new Set(hideApprovers || []);
     return Object.values(map).filter(r => !hide.has(r.name)).map(r => ({ ...r, avgH: r.count ? r.hours / r.count : null }))
       .sort((a, b) => b.pending - a.pending || (b.avgH ?? 0) - (a.avgH ?? 0));
-  }, [computed, deptLeaderName, hideApprovers]);
+  }, [computed, approverOf, hideApprovers]);
   const fmtDur = h => h === null ? "—" : h < 1 ? "< 1 giờ" : h < 48 ? `${Math.round(h)} giờ` : `${Math.round(h / 24 * 10) / 10} ngày`;
 
   // Phân bổ khối lượng đang xử lý theo người — ai đang ôm nhiều việc nhất toàn đơn vị, không cần
@@ -365,8 +364,8 @@ function computeRow(tasks) {
   const overdueNotDone = tasks.filter(t => t.status === "overdue").length;
   const pendingNotDone = total - onTime - late - overdueNotDone;
   const pct = n => total ? Math.round(n / total * 1000) / 10 : 0;
-  // Bản QUY ĐỔI theo trọng số nhiệm vụ định kỳ (ngày 0.25 … năm 3; nhiệm vụ thường = 1)
-  const sw = arr => Math.round(arr.reduce((s, t) => s + (t.weight ?? 1), 0) * 100) / 100;
+  // Bản QUY ĐỔI theo hệ số sản phẩm trong Bảng KPI
+  const sw = arr => Math.round(arr.reduce((s, t) => s + (Number(t.weight) || 0), 0) * 100) / 100;
   const totalW = sw(tasks);
   const onTimeW = sw(tasks.filter(t => t.status === "completed"));
   const lateW = sw(tasks.filter(t => t.status === "completed_late"));
@@ -385,7 +384,7 @@ export function TaskResultReportTab({ inp, computed, getEmp, currentUser }) {
   const [customTo, setCustomTo] = useState("");
   const [docNumber, setDocNumber] = useState("");
   const [expandedDept, setExpandedDept] = useState(null);
-  // Chế độ số liệu: đếm đầu việc (mặc định) hay quy đổi theo trọng số nhiệm vụ định kỳ
+  // Chế độ số liệu: đếm đầu việc (mặc định) hay quy đổi theo hệ số Bảng KPI
   const [wMode, setWMode] = useState(false);
   // Lấy đúng bộ số theo chế độ đang chọn — dùng chung cho bảng trên màn hình và bản in
   const V = r => wMode ? { total: r.totalW, onTime: r.onTimeW, late: r.lateW, pendingNotDone: r.pendingNotDoneW, overdueNotDone: r.overdueNotDoneW, rOnTime: r.rOnTimeW, rLate: r.rLateW, rOverdue: r.rOverdueW } : r;
@@ -461,7 +460,7 @@ export function TaskResultReportTab({ inp, computed, getEmp, currentUser }) {
     <h2>Kết quả thực hiện nhiệm vụ ${periodLabel}</h2>
     <p><b>1. Kết quả thực hiện nhiệm vụ ${periodLabel}</b></p>
     <p>Trong ${periodLabel}, ${ORG_NAME} đã triển khai thực hiện <b>${gt.total}</b> ${wMode ? "việc quy đổi" : "nhiệm vụ"}. Kết quả thực hiện như sau:</p>
-    ${wMode ? '<p style="font-style:italic;font-size:12px;color:#444">(Số liệu tính theo <b>việc quy đổi</b>: nhiệm vụ sinh từ mẫu định kỳ được nhân trọng số theo tần suất — hàng ngày 0,25 · tuần 1 · 2 tuần 1,5 · tháng 2,5 · quý/6 tháng/năm 3; nhiệm vụ thường tính 1.)</p>' : ''}
+    ${wMode ? '<p style="font-style:italic;font-size:12px;color:#444">(Số liệu tính theo <b>việc quy đổi</b>: mỗi nhiệm vụ nhân với hệ số quy đổi của sản phẩm trong Bảng KPI; việc chưa gắn sản phẩm chưa tính</p>' : ''}
     <p>- Số nhiệm vụ hoàn thành đúng hạn: <b>${gt.onTime}</b> nhiệm vụ, đạt <b>${fmtPct(gt.rOnTime)}</b> tổng số nhiệm vụ được giao.</p>
     <p>- Số nhiệm vụ hoàn thành trễ hạn: <b>${gt.late}</b> nhiệm vụ, chiếm <b>${fmtPct(gt.rLate)}</b>.${topLate.length ? " Các cá nhân có nhiều nhiệm vụ hoàn thành trễ hạn: " + topLate.map(r => `${r.label}: ${r.count} nhiệm vụ`).join("; ") + "." : ""}</p>
     <p>- Số nhiệm vụ trễ hạn nhưng chưa hoàn thành: <b>${gt.overdueNotDone}</b> nhiệm vụ, chiếm <b>${fmtPct(gt.rOverdue)}</b>.${topOverdueNotDone.length ? " Các cá nhân có nhiều nhiệm vụ trễ hạn chưa hoàn thành: " + topOverdueNotDone.map(r => `${r.label}: ${r.count} nhiệm vụ`).join("; ") + "." : ""}</p>
@@ -492,7 +491,7 @@ export function TaskResultReportTab({ inp, computed, getEmp, currentUser }) {
         <option value="year">Cả năm</option><option value="custom">Tùy chọn khoảng ngày</option>
       </select>
       {preset !== "custom" ? (
-        <select value={year} onChange={e => setYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{[2024, 2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+        <select value={year} onChange={e => setYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
       ) : (<>
         <ViDate value={customFrom} onChange={e => setCustomFrom(e.target.value)} style={{ ...inp, width: "auto", padding: "6px 10px" }} />
         <span style={{ color: "#9ca3af" }}>→</span>
@@ -501,7 +500,7 @@ export function TaskResultReportTab({ inp, computed, getEmp, currentUser }) {
       <input value={docNumber} onChange={e => setDocNumber(e.target.value)} placeholder="Số báo cáo (VD: 12)" style={{ ...inp, width: 150, padding: "6px 10px" }} />
       <div style={{ display: "flex", gap: 4 }}>
         {[[false, "Đầu việc"], [true, "Quy đổi"]].map(([m, lb]) => (
-          <button key={lb} onClick={() => setWMode(m)} title={m ? "Nhân trọng số nhiệm vụ định kỳ (ngày 0.25 · tuần 1 · 2 tuần 1.5 · tháng 2.5 · quý/6 tháng/năm 3)" : "Đếm số đầu việc, mỗi nhiệm vụ = 1"} style={{ padding: "6px 12px", fontSize: 12, borderRadius: 7, cursor: "pointer", border: "1px solid " + (wMode === m ? "#4f46e5" : "#e5e7eb"), background: wMode === m ? "#eef2ff" : "#fff", color: wMode === m ? "#4338ca" : "#9ca3af", fontWeight: wMode === m ? 600 : 400 }}>{lb}</button>
+          <button key={lb} onClick={() => setWMode(m)} title={m ? "Tính theo hệ số sản phẩm trong Bảng KPI" : "Đếm số đầu việc, mỗi nhiệm vụ = 1"} style={{ padding: "6px 12px", fontSize: 12, borderRadius: 7, cursor: "pointer", border: "1px solid " + (wMode === m ? "#4f46e5" : "#e5e7eb"), background: wMode === m ? "#eef2ff" : "#fff", color: wMode === m ? "#4338ca" : "#9ca3af", fontWeight: wMode === m ? 600 : 400 }}>{lb}</button>
         ))}
       </div>
       <button onClick={printReport} style={{ padding: "6px 14px", border: "1px solid #fca5a5", borderRadius: 7, background: "#fef2f2", cursor: "pointer", fontSize: 12, color: "#dc2626", fontWeight: 500 }}>🖨 In báo cáo</button>
@@ -632,7 +631,7 @@ export function CatalogTab({ isMobile, inp, computed, getEmp, repMonth, setRepMo
           <option value="__all">Tất cả phòng</option>{DEPTS.map(d => <option key={d} value={d}>{deptLabel(d)}</option>)}
         </select>
         <select value={repMonth} onChange={e => setRepMonth(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "6px 8px", fontSize: 12 }}>{VI_MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}</select>
-        <select value={repYear} onChange={e => setRepYear(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "6px 8px", fontSize: 12 }}>{[2024, 2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}</select>
+        <select value={repYear} onChange={e => setRepYear(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "6px 8px", fontSize: 12 }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
         <span style={{ marginLeft: "auto", fontSize: 12, color: "#6b7280" }}><b style={{ color: "#4338ca" }}>{regular.length + recurring.length}</b> đầu việc · {nTasks(regular) + nTasks(recurring)} nhiệm vụ</span>
         {!empty && <button onClick={exportCsv} style={{ border: "1px solid #c7d2fe", background: "#eef2ff", color: "#4338ca", borderRadius: 8, padding: "6px 12px", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>⬇ Xuất CSV</button>}
       </div>

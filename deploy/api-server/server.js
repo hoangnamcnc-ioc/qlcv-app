@@ -5,6 +5,7 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { createStorage } from "./storage.js";
+import { createSession, loginViaRest } from "./session.js";
 
 const PORT = Number(process.env.API_PORT || 3001);
 const API_DIR = path.resolve(process.env.API_DIR || new URL("../../api", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
@@ -13,6 +14,11 @@ const cache = new Map();
 // Kho file đính kèm (thay Supabase Storage) — cùng giao thức /storage/v1/...
 const storage = process.env.JWT_SECRET
   ? createStorage({ dir: process.env.STORAGE_DIR || "/var/lib/qlcv/storage", jwtSecret: process.env.JWT_SECRET, maxBytes: Number(process.env.MAX_UPLOAD_MB || 100) * 1024 * 1024 })
+  : null;
+// Thẻ phiên đăng nhập (xem session.js)
+const dbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const session = process.env.JWT_SECRET && dbUrl && process.env.SUPABASE_SERVICE_KEY
+  ? createSession({ jwtSecret: process.env.JWT_SECRET, login: loginViaRest({ base: dbUrl, key: process.env.SUPABASE_SERVICE_KEY }) })
   : null;
 
 async function readBody(req, limit = 1_000_000) {
@@ -31,6 +37,10 @@ const server = http.createServer(async (req, res) => {
   res.json = o => { if (!res.headersSent) res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify(o)); return res; };
   if (url.pathname.startsWith("/storage/v1/")) { if (!storage) return res.status(503).json({ error: "Chưa đặt JWT_SECRET" }); return storage(req, res, url); }
   if (url.pathname === "/api/health") return res.status(200).json({ ok: true, time: new Date().toISOString() });
+  if (url.pathname === "/api/session" && session) {
+    try { req.body = await readBody(req, 10_000); return await session(req, res); }
+    catch (e) { console.error(new Date().toISOString(), url.pathname, String(e?.message || e)); return res.status(500).json({ ok: false, error: "Chưa tạo được phiên đăng nhập" }); }
+  }
   if (!file) return res.status(404).json({ ok: false, error: "not found" });
   try {
     req.query = Object.fromEntries(url.searchParams);

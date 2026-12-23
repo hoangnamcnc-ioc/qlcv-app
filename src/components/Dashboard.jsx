@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from "recharts";
 import { DEPT_COLOR, deptLabel, isRankable, isActive, ROLE_COLORS, FULL_ACCESS, STATUS, FREQUENCIES, PRIO, VI_MONTHS } from "../constants";
-import { fmtDate } from "../helpers";
+import { fmtDate, yearOptions } from "../helpers";
 import { RoleBadge, OverloadPopup } from "./ui";
 import OverdueActions from "./OverdueActions";
 import { myAttentionList, escalatedList } from "../taskNudge";
@@ -12,7 +12,7 @@ export default function Dashboard({
   execDeptSummary, execMonth, setExecMonth, execYear, setExecYear, staffingAdvice, empProfile, employees,
   stats, statsW, deptChart, myTasks, myWorkList, myWorkloadCompare, myDoneList, myTrend,
   atRiskTasks, weeklyDigest, watchList, dataHealth, execNarrative, lateInsights,
-  computed, pendingCreateTasks, deptOverseerName, myOverseenDepts = [], overloadedEmps, overloadThreshold, setOverloadThreshold, kpiOnTime, setKpiOnTime,
+  approverOf, computed, pendingCreateTasks, deptOverseerName, myOverseenDepts = [], overloadedEmps, overloadThreshold, setOverloadThreshold, kpiOnTime, setKpiOnTime,
   dateFrom, setDateFrom, dateTo, setDateTo,
   overloadPopup, setOverloadPopup,
   recurringTemplates, setShowRecurring,
@@ -46,7 +46,6 @@ export default function Dashboard({
   const rosterPageSafe = Math.min(rosterPage, rosterTotalPages);
   const rosterPaged = rosterEmps.slice((rosterPageSafe - 1) * ROSTER_SIZE, rosterPageSafe * ROSTER_SIZE);
   // Tên lãnh đạo phòng (người có thẩm quyền DUYỆT) — Trưởng phòng, nếu không có thì Phó trưởng phòng.
-  const deptLeaderName = dept => { const list = (employees || []).filter(e => e.dept === dept); const tp = list.find(e => e.role === "Trưởng phòng"); if (tp) return tp.name; const pp = list.find(e => e.role === "Phó trưởng phòng"); return pp ? pp.name + " (Phó phòng)" : "chưa có lãnh đạo phòng"; };
   // GY4 — Bản tự đánh giá cá nhân (in ra giấy / PDF): một trang tóm tắt điểm, cấu thành, chủ động, xu hướng, trễ.
   const printSelfReview = () => {
     if (!empProfile || !currentUser.employee_id) return;
@@ -118,11 +117,10 @@ export default function Dashboard({
             <span title="Chỉ tiêu tỷ lệ hoàn thành — phòng đạt ≥ mức này hiện xanh, dưới hiện đỏ trong cột Tỷ lệ HT" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "#6b7280", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 8, padding: "3px 8px" }}>🎯 Chỉ tiêu tỷ lệ HT: <input type="number" min={0} max={100} value={kpiOnTime} onChange={e => { const v = parseInt(e.target.value); if (!isNaN(v) && v >= 0 && v <= 100) { setKpiOnTime(v); localStorage.setItem("qlcv_kpi_ontime", v); } }} style={{ width: 46, padding: "2px 6px", border: "1px solid #d1d5db", borderRadius: 5, fontSize: 12, textAlign: "center" }} />%</span>
             <span title="Chọn kỳ thống kê cho bảng này (mặc định tháng hiện hành). Cột Quá tải luôn theo hiện tại." style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "#6b7280", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 8, padding: "3px 8px" }}>📅 Kỳ:
               <select value={execMonth} onChange={e => setExecMonth(Number(e.target.value))} style={{ padding: "2px 6px", border: "1px solid #d1d5db", borderRadius: 5, fontSize: 12 }}><option value={-1}>Toàn bộ</option>{VI_MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}</select>
-              {execMonth >= 0 && <select value={execYear} onChange={e => setExecYear(Number(e.target.value))} style={{ padding: "2px 6px", border: "1px solid #d1d5db", borderRadius: 5, fontSize: 12 }}>{[2024, 2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}</select>}
+              {execMonth >= 0 && <select value={execYear} onChange={e => setExecYear(Number(e.target.value))} style={{ padding: "2px 6px", border: "1px solid #d1d5db", borderRadius: 5, fontSize: 12 }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>}
             </span>
             <span style={{ marginLeft: isMobile ? 0 : "auto", fontSize: 11.5, color: "#6b7280", lineHeight: 1.6, flex: isMobile ? "1 1 100%" : "0 1 auto" }}>
-              💡 <b style={{ color: "#4338ca" }}>Quy đổi</b> = khối lượng thực sau khi nhân trọng số nhiệm vụ định kỳ:
-              hàng ngày <b>0.25</b> · tuần <b>1</b> · 2 tuần <b>1.5</b> · tháng <b>2.5</b> · quý/6 tháng/năm <b>3</b> · nhiệm vụ thường <b>1</b>.
+              💡 <b style={{ color: "#4338ca" }}>Quy đổi</b> = tổng hệ số của các việc theo <b>Bảng KPI</b>. Việc chưa gắn sản phẩm trong Bảng KPI chưa được tính.
               Cột <b>Tổng việc</b> chỉ đếm số đầu việc nên phòng nhiều việc hàng ngày dễ trông "nhiều" hơn thực tế —
               hãy dùng cột <b>Quy đổi</b> khi so sánh tải giữa các phòng, và <b>Quy đổi/người</b> khi các phòng chênh lệch nhân sự.
               <br />⚠️ Bảng này chỉ tính <b>nhiệm vụ</b> (không gồm Hỗ trợ ND/Xử lý lỗi TTDL và dự án ngân sách), gom theo phòng của nhiệm vụ, kỳ thống kê <b>{execMonth < 0 ? "toàn bộ thời gian" : `${VI_MONTHS[execMonth]}/${execYear}`}</b> (đổi ở ô 📅 Kỳ) —
@@ -165,7 +163,7 @@ export default function Dashboard({
                     <td style={{ padding: "10px 12px", color: "#374151" }}>{d.lead}</td>
                     <td style={{ padding: "10px 12px", textAlign: "center" }}>{d.empCount}</td>
                     <td style={{ padding: "10px 12px", fontWeight: 600 }}>{d.total}</td>
-                    <td style={{ padding: "10px 12px" }} title="Số việc sau khi quy đổi theo trọng số nhiệm vụ định kỳ (ngày 0.25 · tuần 1 · 2 tuần 1.5 · tháng 2.5 · quý/6 tháng/năm 3)"><span style={{ background: "#eef2ff", color: "#4338ca", fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 8 }}>≈ {d.totalW}</span></td>
+                    <td style={{ padding: "10px 12px" }} title="Tổng hệ số của các việc theo Bảng KPI (việc chưa gắn sản phẩm chưa tính)"><span style={{ background: "#eef2ff", color: "#4338ca", fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 8 }}>≈ {d.totalW}</span></td>
                     <td style={{ padding: "10px 12px" }} title="Việc quy đổi chia cho số nhân sự của phòng — tải bình quân mỗi người, dùng để so sánh phòng có quy mô nhân sự khác nhau"><span style={{ background: "#fef3c7", color: "#92400e", fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 8 }}>{d.perHead}</span></td>
                     <td style={{ padding: "10px 12px", color: "#15803d", fontWeight: 500 }}>{d.done}<span style={{ color: "#9ca3af", fontSize: 11, fontWeight: 400 }}> (≈{d.doneW})</span></td>
                     <td style={{ padding: "10px 12px", color: d.overdue > 0 ? "#b91c1c" : "#9ca3af", fontWeight: d.overdue > 0 ? 700 : 400 }}>{d.overdue}</td>
@@ -461,7 +459,7 @@ export default function Dashboard({
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead><tr style={{ background: "#f9fafb" }}>{[["Nhân viên", "left"], ["Việc đang mở", "center"], ["Điểm tháng", "center"], ["Đúng hạn", "center"], ["", "center"]].map(([h, al], i) => <th key={i} style={{ padding: "8px 12px", textAlign: al, fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
-              <tbody>{rosterPaged.map(e => { const p = empProfile(e.id); if (!p) return null; const over = p.openW >= overloadThreshold; return (
+              <tbody>{rosterPaged.map(e => { const p = empProfile(e.id); if (!p) return null; const over = p.openMain >= overloadThreshold; return (
                 <tr key={e.id} onClick={() => setProfileId(e.id)} style={{ borderBottom: "1px solid #f3f4f6", cursor: "pointer" }} onMouseEnter={ev => ev.currentTarget.style.background = "#f9fafb"} onMouseLeave={ev => ev.currentTarget.style.background = "transparent"}>
                   <td style={{ padding: "9px 12px" }}><div style={{ fontWeight: 500 }}>{e.name}</div><div style={{ fontSize: 11, color: "#9ca3af" }}>{e.dept} · {e.role}</div></td>
                   <td style={{ padding: "9px 12px", textAlign: "center", whiteSpace: "nowrap" }}><span style={{ color: over ? "#b91c1c" : "#374151", fontWeight: over ? 700 : 500 }}>{p.openCount}</span> <span style={{ fontSize: 11, color: "#9ca3af" }}>(≈{p.openW})</span>{over && " 🔥"}</td>
@@ -488,7 +486,7 @@ export default function Dashboard({
         {[{label:"Tổng",val:stats.total,bg:"#eef2ff",col:"#4338ca",key:"total"},{label:"Trong hạn",val:stats.on_time,bg:"#dcfce7",col:"#15803d",key:"on_time"},{label:"Sắp hết hạn",val:stats.nearly_due,bg:"#fef9c3",col:"#92400e",key:"nearly_due"},{label:"Quá hạn",val:stats.overdue,bg:"#fee2e2",col:"#b91c1c",key:"overdue"},{label:"Chờ duyệt HT",val:stats.pending_approval,bg:"#fef3c7",col:"#92400e",key:"pending_approval"},{label:"Chờ duyệt tạo mới",val:stats.pending_create,bg:"#dcfce7",col:"#15803d",key:"pending_create"},{label:"HT quá hạn",val:stats.completed_late,bg:"#fee2e2",col:"#991b1b",key:"completed_late"},{label:"Hoàn thành",val:stats.completed,bg:"#e0e7ff",col:"#4338ca",key:"completed"}].map(c => (
           <div key={c.label} onClick={() => setStatFilter(f => f === c.key ? null : c.key)} style={{ background: c.bg, borderRadius: 9, padding: isMobile ? 10 : "10px 12px", minHeight: isMobile ? 92 : 96, cursor: "pointer", border: "1.5px solid " + (statFilter === c.key ? c.col : "transparent"), transition: "border 0.15s", userSelect: "none", boxSizing: "border-box", overflow: "hidden" }}>
             <div style={{ fontSize: isMobile ? 22 : 24, lineHeight: 1.1, fontWeight: 700, color: c.col }}>{c.val}</div>
-            {statsW && <div title="Đã quy đổi theo trọng số nhiệm vụ định kỳ (ngày 0.25 · tuần 1 · 2 tuần 1.5 · tháng 2.5 · quý/6 tháng/năm 3)" style={{ fontSize: isMobile ? 10 : 10.5, color: c.col, opacity: 0.65, lineHeight: 1.3, marginTop: 2, whiteSpace: "nowrap" }}>≈ {statsW[c.key]} quy đổi</div>}
+            {statsW && <div title="Tổng hệ số của các việc theo Bảng KPI (việc chưa gắn sản phẩm chưa tính)" style={{ fontSize: isMobile ? 10 : 10.5, color: c.col, opacity: 0.65, lineHeight: 1.3, marginTop: 2, whiteSpace: "nowrap" }}>≈ {statsW[c.key]} quy đổi</div>}
             <div style={{ fontSize: isMobile ? 11 : 12, color: c.col, opacity: 0.85, marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.label}</div>
             {statFilter === c.key && <div style={{ fontSize: 10, color: c.col, marginTop: 4, whiteSpace: "nowrap" }}>▲ đang lọc</div>}
           </div>
@@ -509,7 +507,7 @@ export default function Dashboard({
                     <div key={t.id} onClick={() => { setModal(t); loadComments(t.id); }} style={{ padding: "10px 14px", borderBottom: "1px solid #f3f4f6", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden" }} onMouseEnter={e => e.currentTarget.style.background = "#f9fafb"} onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
                       <div style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden" }}>
                         <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "normal", wordBreak: "break-word" }}>{t.title}</div>
-                        <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2, whiteSpace: "normal", wordBreak: "break-word" }}>{t.dept} · {emp?.name || "–"} · Hạn: {fmtDate(t.deadline)}{(statFilter === "pending_approval" || statFilter === "pending_create") && <> · <span style={{ color: "#4338ca", fontWeight: 600 }}>👤 Chờ {deptLeaderName(t.dept)} duyệt</span></>}</div>
+                        <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2, whiteSpace: "normal", wordBreak: "break-word" }}>{t.dept} · {emp?.name || "–"} · Hạn: {fmtDate(t.deadline)}{(statFilter === "pending_approval" || statFilter === "pending_create") && <> · <span style={{ color: "#4338ca", fontWeight: 600 }}>👤 Chờ {approverOf(t)} duyệt</span></>}</div>
                       </div>
                       <span style={{ background: sc.bg, color: sc.col, fontSize: 11, padding: "2px 8px", borderRadius: 8, flexShrink: 0 }}>{sc.label}</span>
                     </div>
@@ -536,13 +534,13 @@ export default function Dashboard({
         <div style={{ background: "#fff", borderRadius: 10, border: "2px solid #fca5a5", overflow: "hidden" }}>
           <div style={{ background: "#fff5f5", padding: "10px 14px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ fontSize: 16 }}>⚠️</span><span style={{ fontWeight: 600, fontSize: 13, color: "#b91c1c" }}>Cảnh báo quá tải ({overloadedEmps.length} người)</span></div>
-            <div title="Tính theo khối lượng QUY ĐỔI đang mở (nhiệm vụ định kỳ nhân trọng số), không đếm thô đầu việc" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#6b7280" }}>Ngưỡng: <input type="number" min={2} max={20} value={overloadThreshold} onChange={e => { const v = parseInt(e.target.value); if (!isNaN(v) && v >= 1 && v <= 50) { setOverloadThreshold(v); localStorage.setItem("qlcv_overload", v); } }} style={{ width: 44, padding: "2px 6px", border: "1px solid #d1d5db", borderRadius: 5, fontSize: 12, textAlign: "center" }} /> quy đổi</div>
+            <div title="Đếm số việc đang mở, không tính việc hằng ngày" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#6b7280" }}>Ngưỡng: <input type="number" min={2} max={20} value={overloadThreshold} onChange={e => { const v = parseInt(e.target.value); if (!isNaN(v) && v >= 1 && v <= 50) { setOverloadThreshold(v); localStorage.setItem("qlcv_overload", v); } }} style={{ width: 44, padding: "2px 6px", border: "1px solid #d1d5db", borderRadius: 5, fontSize: 12, textAlign: "center" }} /> việc</div>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3,1fr)" }}>
             {overloadedEmps.map(emp => (
               <div key={emp.id} style={{ padding: "10px 14px", borderBottom: "1px solid #f3f4f6", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div><div style={{ fontWeight: 500, fontSize: 13 }}>{emp.name}</div><div style={{ fontSize: 11, color: "#6b7280" }}>{emp.dept} · {emp.role}</div></div>
-                <span onClick={() => setOverloadPopup(overloadPopup === emp.id ? null : emp.id)} title={`${emp.activeCount} đầu việc · ${emp.activeW} việc quy đổi`} style={{ background: "#fee2e2", color: "#b91c1c", fontWeight: 700, fontSize: 13, padding: "4px 10px", borderRadius: 20, cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }}>≈{emp.activeW} <span style={{ fontWeight: 400, fontSize: 11 }}>({emp.activeCount} việc)</span></span>
+                <span onClick={() => setOverloadPopup(overloadPopup === emp.id ? null : emp.id)} title={`${emp.activeCount} đầu việc · ${emp.activeW} việc quy đổi`} style={{ background: "#fee2e2", color: "#b91c1c", fontWeight: 700, fontSize: 13, padding: "4px 10px", borderRadius: 20, cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }}>{emp.activeMain} việc <span style={{ fontWeight: 400, fontSize: 11 }}>(≈{emp.activeW} quy đổi)</span></span>
               </div>
             ))}
           </div>
@@ -599,8 +597,8 @@ export default function Dashboard({
 // ── Hồ sơ đánh giá 1 nhân viên (mở từ bảng "Nhân sự") ──
 function EmpProfileModal({ profile, isMobile, overloadThreshold, onClose, onOpenTask }) {
   if (!profile) return null;
-  const { emp, cur, trend, open, openCount, openW, lateReasons, lateTotal, onTimeRate, proactive, skills, isManager } = profile;
-  const over = openW >= overloadThreshold;
+  const { emp, cur, trend, open, openCount, openW, openMain, lateReasons, lateTotal, onTimeRate, proactive, skills, isManager } = profile;
+  const over = openMain >= overloadThreshold;
   const scoreTrend = trend.filter(t => t.score != null);
   const box = { background: "#f8fafc", border: "1px solid #e5e7eb", borderRadius: 10, padding: "10px 12px", textAlign: "center" };
   return (

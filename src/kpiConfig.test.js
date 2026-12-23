@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KPI_DEFAULT, kpiCfgFor, addKpiVersion, validateKpiCfg, normalizeKpiCfg, freqWeightCfg, validateKpiGlobal, normalizeKpiGlobal, KPI_GLOBAL_DEFAULT, rankMinMonths } from "./kpiConfig.js";
+import { KPI_DEFAULT, kpiCfgFor, addKpiVersion, validateKpiCfg, normalizeKpiCfg, validateKpiGlobal, normalizeKpiGlobal, KPI_GLOBAL_DEFAULT, rankMinMonths } from "./kpiConfig.js";
 import { staffScore } from "./scoring.js";
-import { FREQUENCIES } from "./constants.js";
 
 const items = Array.from({ length: 10 }, (_, i) => ({ status: i < 8 ? "completed" : "overdue", weight: 1 }));
 
@@ -28,8 +27,8 @@ test("kiểm tra hợp lệ", () => {
   assert.equal(normalizeKpiCfg({ lateDayPenalty: "abc" }).lateDayPenalty, 0.25);
   assert.equal(normalizeKpiCfg({ timelinessMax: 5 }).timelinessMax, undefined);
 });
-test("hệ số tần suất mặc định khớp FREQUENCIES", () => {
-  for (const f of FREQUENCIES) assert.equal(freqWeightCfg(KPI_DEFAULT, f.value), f.weight);
+test("bản cấu hình cũ còn hệ số tần suất/nhóm/hỗ trợ vẫn đọc được, các hệ số đó bị bỏ", () => {
+  assert.deepEqual(normalizeKpiCfg({ freq_daily: 0.25, grp_N2: 2.4, sup_hard: 2.4 }), KPI_DEFAULT);
 });
 test("kiểm tra mốc & ngưỡng xếp loại", () => {
   assert.deepEqual(validateKpiGlobal(KPI_GLOBAL_DEFAULT), []);
@@ -45,13 +44,6 @@ test("số tháng tối thiểu để xếp hạng năm", () => {
   assert.equal(rankMinMonths(2026, new Date(2027, 0, 5), scope), 3);
 });
 
-import { groupCoefCfg, supportCoefCfg } from "./kpiConfig.js";
-test("hệ số mặc định theo nhóm N1–N5 và hỗ trợ", () => {
-  assert.deepEqual(["N1", "N2", "N3", "N4", "N5"].map(g => groupCoefCfg(KPI_DEFAULT, g)), [0.2, 2.4, 9.6, 19.2, 48]);
-  assert.equal(groupCoefCfg(KPI_DEFAULT, "Nx"), 2.4);
-  assert.deepEqual(["hard", "medium", "easy"].map(d => supportCoefCfg(KPI_DEFAULT, d)), [2.4, 1.2, 0.2]);
-  assert.deepEqual(validateKpiCfg(KPI_DEFAULT), []);
-});
 test("xếp hạng theo SỐ VIỆC và khối lượng quy đổi tối thiểu", () => {
   const few = [{ status: "completed", weight: 30 }, { status: "completed", weight: 30 }];
   assert.equal(staffScore(few, KPI_DEFAULT).eligible, false); // chỉ 2 việc dù hệ số lớn

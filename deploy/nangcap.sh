@@ -40,6 +40,8 @@ for f in $PENDING; do
   fi
 done
 [ "$N" = 0 ] && echo "(không có file SQL mới)"
+# Đang bật khóa quyền ghi (deploy/db/khoa-quyen-ghi.sh) → áp lại để phủ cả bảng mới
+if [ "$DRY" = 0 ] && [ -f /etc/qlcv/khoa-ghi.on ]; then psqlq -q < "$APP/deploy/db/rls-bat.sql"; echo "(đã áp lại khóa quyền ghi)"; fi
 [ "$DRY" = 0 ] && psqlq -qc "notify pgrst, 'reload schema'" || true
 
 echo "== 4/4 Build giao diện và khởi động lại =="

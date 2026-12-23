@@ -6,7 +6,7 @@ const cat = new Map([["A", { hours: 30 }], ["B", { hours: null }]]);
 test("giờ công lấy từ danh mục, thiếu thì ước tính từ hệ số", () => {
   assert.deepEqual(taskHours({ catalog_code: "A", weight: 18 }, cat), { hours: 30, estimated: false });
   assert.deepEqual(taskHours({ catalog_code: "B", weight: 2 }, cat), { hours: 4, estimated: true });
-  assert.deepEqual(taskHours({}, cat), { hours: 2, estimated: true });
+  assert.deepEqual(taskHours({}, cat), { hours: 0, estimated: true });
 });
 test("định mức tháng trừ ngày nghỉ ngoài phép, không âm", () => {
   assert.equal(Math.round(monthNormHours(1888) * 10) / 10, 157.3);

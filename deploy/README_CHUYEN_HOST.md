@@ -69,7 +69,7 @@ ss -tlnp | grep -E '5432|3000|3001|8000'                                        
 - Docker bỏ qua tường lửa `ufw`: `docker-compose.yml` ràng cổng vào `127.0.0.1`; Caddy là cửa duy nhất ra Internet.
 - Đăng nhập SSH bằng khóa, tắt đăng nhập root bằng mật khẩu; `unattended-upgrades` đã cài để tự cập nhật bảo mật.
 - **Sao lưu ra ngoài máy chủ.**
-- Cơ chế hiện tại (giữ nguyên từ bản cũ): ứng dụng dùng khóa công khai `anon` và các hàm đăng nhập/quản trị kiểm tra mật khẩu trong CSDL; cột mật khẩu và hồ sơ nhân sự bị khóa bằng quyền cột. Vì nay anh quản trị CSDL, đây là dịp tốt để làm tiếp lộ trình khóa quyền theo từng người (RLS).
+- **Khóa quyền ghi trong CSDL** (tùy chọn, nên bật sau khi chạy ổn): `sudo bash /opt/qlcv/app/deploy/db/khoa-quyen-ghi.sh`. Mặc định, ai lấy được khóa công khai trong trang web đều gọi thẳng CSDL được mà không cần đăng nhập. Bật rồi thì mọi thao tác phải có thẻ phiên cấp lúc đăng nhập, và các bảng nhạy cảm (Bảng KPI, sổ điểm, cấu hình, nhân viên) chỉ đúng vai trò mới ghi được. Tắt: thêm `--tat`. Lưu ý: tải tệp đính kèm chưa nằm trong phạm vi khóa này.
 
 ## 4. Phụ lục — nếu sau này cần chuyển dữ liệu từ hệ thống Supabase cũ (tùy chọn)
 

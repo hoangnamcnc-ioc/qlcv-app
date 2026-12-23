@@ -18,7 +18,7 @@ export const vnToday = (now = Date.now()) => new Date(now + 7 * 3600e3).toISOStr
 export const addDaysYMD = (ymd, n) => { const d = new Date(ymd + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const diff = (a, b) => Math.round((Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / DAY);
 export const isWorkday = (ymd, holidays = []) => { const w = new Date(ymd + "T00:00:00Z").getUTCDay(); return w !== 0 && w !== 6 && !(holidays || []).includes(ymd); };
-const isDaily = t => !!t.template_id && (t.weight ?? 1) <= 0.25;
+const isDaily = t => !!t.template_id && (t.is_daily ?? (!t.catalog_code && Number(t.weight) === 0.25)); // is_daily: theo tần suất của mẫu (data.js)
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const dm = ymd => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`;
 const plural = (n, word) => `${n} ${word}`;

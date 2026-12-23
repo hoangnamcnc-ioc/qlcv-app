@@ -4,7 +4,8 @@ import { DEPTS, deptLabel, isRankable, RATING, LATE_REASONS, STATUS_ORDER, inGra
 const EMPTY_MONTH = { total: 0, resolved: 0, done: 0, over: 0, completedLate: 0, collabTotal: 0, collabDone: 0, eligible: false, perfScore: 0, resolvedW: 0, doneW: 0, onTimeW: 0, lateW: 0, overW: 0 };
 import { isCompletedStatus, parseJSON, pendingApprovalDays, parseNowStr, workingDaysBetween } from "../helpers";
 import { w, sumW, staffScore, managerScore } from "../scoring";
-import { kpiCfgFor, rankMinMonths, groupCoefCfg, supportCoefCfg } from "../kpiConfig";
+import { kpiCfgFor, rankMinMonths } from "../kpiConfig";
+import { catalogMap, coefOf } from "../catalogCoef";
 import { hoursSummary } from "../workHours";
 import { stepStatus } from "../stepTasks";
 import { commonFinal } from "../kpiFramework";
@@ -16,15 +17,7 @@ import { commonFinal } from "../kpiFramework";
 const projRatingKey = (stars) => stars >= 5 ? "xuat_sac" : stars === 4 ? "tot" : stars >= 2 ? "tb" : "kem";
 // Quy đổi 1-3 sao duyệt từng bước (STEP_QUALITY ở Investment.jsx) sang cùng thang RATING
 const stepRatingKey = (q) => q >= 3 ? "xuat_sac" : q === 2 ? "tot" : "tb";
-// Trọng số quy đổi 1 trường hợp hỗ trợ người dùng (điện thoại/Zalo/email) thành "việc":
-// Khó = 1 việc, Trung bình = 1/2 việc, Nhanh = 1/4 việc
-// Hệ số của 1 bước (dự án/việc khác): sản phẩm chuẩn (coef) → nếu không có thì hệ số mặc định của nhóm N (mặc định N2) theo cấu hình tháng đến hạn
-const stepWeight = (s, deadline, versions) => {
-  if (Number.isFinite(Number(s.coef)) && Number(s.coef) > 0) return Number(s.coef);
-  const d = new Date(deadline);
-  return groupCoefCfg(kpiCfgFor(versions || [], d.getFullYear(), d.getMonth() + 1), s.grp || "N2");
-};
-export const SUPPORT_WEIGHT = { hard: 1, medium: 0.5, easy: 0.25 };
+// Hệ số của bước, dự án và trường hợp hỗ trợ đều theo sản phẩm trong Bảng KPI (catalogCoef.js); chưa gắn sản phẩm thì chưa tính điểm.
 
 // Chức danh (nhãn nhân viên) được coi là CẤP QUẢN LÝ — chấm "điểm điều hành" theo kết quả phòng, xếp hạng riêng.
 export const MANAGER_EMP_ROLES = ["Trưởng phòng", "Phó trưởng phòng", "TP. HCTH", "PP. HCTH"];
@@ -33,14 +26,16 @@ export default function useReports({ computed, computedGlobal, employees, curren
   // Báo cáo/xếp hạng dùng dữ liệu TOÀN CỤC để mọi vai trò thấy giống nhau; nếu vì lý do nào đó
   // không truyền computedGlobal thì lùi về computed (an toàn).
   const cg = computedGlobal || computed;
+  const catalogByCode = useMemo(() => catalogMap(kpiCatalog), [kpiCatalog]);
+  const deptOf = useMemo(() => new Map((employees || []).map(e => [e.id, e.dept])), [employees]);
   const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
 
-  // ── Trường hợp hỗ trợ người dùng nền tảng số dùng chung → quy thành "việc hoàn thành" theo trọng số độ khó,
-  // tính vào tháng theo ngày ghi nhận (created). Luôn coi là hoàn thành đúng hạn vì bản chất đã xử lý xong khi ghi nhận ──
-  const supportPseudoTasks = useMemo(() => (supportCases || []).filter(c => c.eid && c.created).map(c => ({
+  // ── Trường hợp hỗ trợ người dùng → "việc hoàn thành" theo hệ số sản phẩm Bảng KPI, tính vào tháng theo ngày ghi nhận.
+  // CHỈ tính trường hợp đã được Trưởng/Phó phòng/BGĐ xác nhận (verified_by) ──
+  const supportPseudoTasks = useMemo(() => (supportCases || []).filter(c => c.eid && c.created && c.verified_by).map(c => ({
     id: `support_${c.id}`, eid: c.eid, deadline: c.created, status: "completed", rating: "tot", collab_eids: c.collab_eids || "[]",
-    suspicious_completion: false, weight: supportCoefCfg(kpiCfgFor(kpiVersions, +String(c.created).slice(0, 4), +String(c.created).slice(5, 7)), c.difficulty),
-  })), [supportCases, kpiVersions]);
+    suspicious_completion: false, weight: coefOf(c.catalog_code, catalogByCode),
+  })), [supportCases, catalogByCode]);
 
   // ── Nhiệm vụ ngân sách quy thành "việc hoàn thành" để không thiệt thòi so với người chỉ làm nhiệm vụ thường:
   // (0) Bước đã quá hạn mà chưa xong tính là quá hạn (xem stepTasks.js).
@@ -57,18 +52,18 @@ export default function useReports({ computed, computedGlobal, employees, curren
         if (!deadline) continue;
         const status = stepStatus(steps, i, deadline, today, p.locked);
         if (!status) continue;
-        out.push({ id: `projstep_${p.id}_${s.id}`, eid: s.lead_eid, deadline, status, rating: stepRatingKey(s.quality), collab_eids: "[]", suspicious_completion: false, weight: stepWeight(s, deadline, kpiVersions) });
+        out.push({ id: `projstep_${p.id}_${s.id}`, eid: s.lead_eid, deadline, status, rating: stepRatingKey(s.quality), collab_eids: "[]", suspicious_completion: false, weight: coefOf(s.catalog_code, catalogByCode, s.coef) });
       }
       if (p.quality_rating && p.quality_rated_at && p.lead_eid) {
         const status = p.quality_on_time === false ? "completed_late" : "completed";
-        out.push({ id: `projlead_${p.id}`, eid: p.lead_eid, deadline: p.quality_rated_at, status, rating: projRatingKey(p.quality_rating), collab_eids: "[]", suspicious_completion: false });
+        out.push({ id: `projlead_${p.id}`, eid: p.lead_eid, deadline: p.quality_rated_at, status, rating: projRatingKey(p.quality_rating), collab_eids: "[]", suspicious_completion: false, weight: coefOf(p.catalog_code, catalogByCode) });
       }
     }
     return out;
-  }, [projects, kpiVersions]);
+  }, [projects, catalogByCode]);
 
   // ── "Việc khác" (tổ nhiệm vụ nhiều bước): mỗi bước đã duyệt = 1 sản phẩm của người chủ trì (phối hợp được ½ qua collabPseudoTasks),
-  // hệ số theo sản phẩm chuẩn của bước hoặc nhóm N (mặc định N2) ──
+  // hệ số theo sản phẩm Bảng KPI của bước ──
   const otherPseudoTasks = useMemo(() => {
     const out = [];
     for (const t of (otherTasks || [])) {
@@ -78,11 +73,11 @@ export default function useReports({ computed, computedGlobal, employees, curren
         if (!s.lead_eid || !s.deadline) continue;
         const status = stepStatus(steps, i, s.deadline, today, t.locked);
         if (!status) continue;
-        out.push({ id: `otherstep_${t.id}_${s.id}`, eid: s.lead_eid, deadline: s.deadline, status, rating: stepRatingKey(s.quality || 2), collab_eids: JSON.stringify(s.collab_eids || []), suspicious_completion: false, weight: stepWeight(s, s.deadline, kpiVersions), rework_count: 0 });
+        out.push({ id: `otherstep_${t.id}_${s.id}`, eid: s.lead_eid, deadline: s.deadline, status, rating: stepRatingKey(s.quality || 2), collab_eids: JSON.stringify(s.collab_eids || []), suspicious_completion: false, weight: coefOf(s.catalog_code, catalogByCode, s.coef), rework_count: 0 });
       }
     }
     return out;
-  }, [otherTasks, kpiVersions]);
+  }, [otherTasks, catalogByCode]);
 
   const [repMonth, setRepMonth] = useState(today.getMonth());
   const [repYear, setRepYear] = useState(today.getFullYear());
@@ -106,7 +101,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
     const done = dt.filter(t => isCompletedStatus(t.status)).length;
     const rate = dt.length ? Math.round(done / dt.length * 100) : 0;
     const deptEmpsList = (employees || []).filter(e => e.dept === d && isRankable(e) && (execMonth < 0 ? isActive(e) : wasActiveIn(e, execYear, execMonth + 1))); // loại người khoán lương/không tính KPI khỏi đầu người phòng
-    const overloaded = deptEmpsList.filter(e => sumW(computed.filter(t => t.eid === e.id && !isCompletedStatus(t.status))) >= overloadThreshold).length;
+    const overloaded = deptEmpsList.filter(e => computed.filter(t => t.eid === e.id && !t.is_daily && !isCompletedStatus(t.status)).length >= overloadThreshold).length;
     const lead = deptEmpsList.find(e => ["Trưởng phòng", "TP. HCTH"].includes(e.role));
     // Số "việc quy đổi" (theo trọng số) để so sánh tải giữa các phòng cho công bằng —
     // phòng nhiều nhiệm vụ hàng ngày (0.25) không bị thổi phồng như khi đếm thô.
@@ -166,7 +161,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
       if (!isCompletedStatus(t.status)) continue;
       for (const cid of parseJSON(t.collab_eids, [])) {
         if (cid === t.eid) continue; // tránh trùng nếu dữ liệu lỗi gán chính mình vào phối hợp
-        out.push({ id: `collab_${t.id}_${cid}`, eid: cid, deadline: t.deadline, status: t.status, rating: t.rating, collab_eids: "[]", suspicious_completion: false, weight: (t.weight ?? 1) * 0.5, requested_at: t.requested_at, completed_at: t.completed_at, rework_count: 0 });
+        out.push({ id: `collab_${t.id}_${cid}`, eid: cid, deadline: t.deadline, status: t.status, rating: t.rating, collab_eids: "[]", suspicious_completion: false, weight: w(t) * 0.5, requested_at: t.requested_at, completed_at: t.completed_at, rework_count: 0 });
       }
     }
     return out;
@@ -225,7 +220,6 @@ export default function useReports({ computed, computedGlobal, employees, curren
     return { load, median: med, ratio: med && load ? Math.round(load / med * 100) / 100 : null };
   };
   // Giờ công được giao trong tháng so với định mức (chỉ theo dõi, không đổi điểm)
-  const catalogByCode = useMemo(() => new Map((kpiCatalog || []).map(c => [c.code, c])), [kpiCatalog]);
   const hoursInfo = (eid, y, m0, all, annualHours, leaveDays) => {
     const arr = applyExcuse(perfIndex.byEid.get(`${eid}|${y}|${m0}`) || []).filter(t => all === "completed" ? isCompletedStatus(t.status) : all || ["completed", "completed_late", "overdue"].includes(t.status));
     return hoursSummary(arr, catalogByCode, annualHours, leaveDays);
@@ -309,7 +303,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
     // Việc đang mở (nhiệm vụ thường) của người này — dùng cg để đủ dữ liệu, sắp việc khẩn lên trước
     const open = cg.filter(t => t.eid === empId && !isCompletedStatus(t.status))
       .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9))
-      .map(t => ({ id: t.id, title: t.title, dept: t.dept, deadline: t.deadline, status: t.status, prio: t.prio, weight: t.weight ?? 1, nudge_count: t.nudge_count || 0 }));
+      .map(t => ({ id: t.id, title: t.title, dept: t.dept, deadline: t.deadline, status: t.status, prio: t.prio, weight: w(t), is_daily: !!t.is_daily, nudge_count: t.nudge_count || 0 }));
     const openW = sumW(open);
     // Nguyên nhân trễ của riêng người này (mọi thời gian) — nhìn ra "hay trễ vì lý do gì"
     const myLate = cg.filter(t => t.eid === empId && t.late_reason);
@@ -325,7 +319,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
     const myResolved = cg.filter(t => t.eid === empId && (t.status === "completed" || t.status === "completed_late" || t.status === "overdue"));
     const skillDefs = [{ label: "Nhiệm vụ thường", m: t => !t.template_id }, { label: "Nhiệm vụ định kỳ", m: t => !!t.template_id }];
     const skills = skillDefs.map(sd => { const arr = myResolved.filter(sd.m); const onTime = arr.filter(t => t.status === "completed").length; const rated = arr.filter(t => RATING[t.rating]); return { label: sd.label, resolved: arr.length, onTimeRate: arr.length ? Math.round(onTime / arr.length * 100) : null, avgRating: rated.length ? Math.round(rated.reduce((s, t) => s + RATING[t.rating].score, 0) / rated.length * 10) / 10 : null }; }).filter(s => s.resolved > 0);
-    return { emp, cur, trend, open, openCount: open.length, openW, lateReasons, lateTotal: myLate.length, onTimeRate, proactive, skills, isManager: isMgr };
+    return { emp, cur, trend, open, openCount: open.length, openMain: open.filter(t => !t.is_daily).length, openW, lateReasons, lateTotal: myLate.length, onTimeRate, proactive, skills, isManager: isMgr };
   };
 
   // ── ĐIỂM ĐIỀU HÀNH cho Trưởng/Phó phòng (kết hợp: hiệu quả điều hành phòng + khối lượng điều hành) ──
@@ -339,7 +333,9 @@ export default function useReports({ computed, computedGlobal, employees, curren
     const emp = (employees || []).find(e => e.id === empId);
     if (!emp) return { dept: null, resolvedW: 0, doneW: 0, onTimeW: 0, lateW: 0, overW: 0, onTimeRate: 0, empCount: 0, perHead: 0, perfScore: 0, eligible: false, breakdown: null };
     const dept = emp.dept;
-    const dt = applyExcuse(cg.filter(t => { if (t.dept !== dept) return false; const d = new Date(t.deadline); return d.getFullYear() === year && d.getMonth() === month; }));
+    // Kết quả CẢ PHÒNG: nhiệm vụ của phòng + bước ngân sách, việc khác, hỗ trợ đã xác nhận do người của phòng chủ trì.
+    const inMonth = t => { const d = new Date(t.deadline); return d.getFullYear() === year && d.getMonth() === month; };
+    const dt = applyExcuse([...cg.filter(t => t.dept === dept && inMonth(t)), ...[...projPseudoTasks, ...otherPseudoTasks, ...supportPseudoTasks].filter(t => deptOf.get(t.eid) === dept && inMonth(t))]);
     const empCount = (employees || []).filter(e => e.dept === dept && isRankable(e) && wasActiveIn(e, year, month + 1)).length || 1;
     // Thống kê CHẬM DUYỆT hoàn thành (theo NGÀY LÀM VIỆC, ân hạn 1 ngày). Việc chậm ≥3 ngày vượt ân hạn tính 1.5 lượt.
     const now = new Date();
@@ -360,15 +356,15 @@ export default function useReports({ computed, computedGlobal, employees, curren
 
   // Bảng điểm điều hành THÁNG (xếp hạng riêng cho cấp quản lý)
   const managerBoard = useMemo(() => (employees || [])
-    .filter(e => MANAGER_EMP_ROLES.includes(e.role))
+    .filter(e => MANAGER_EMP_ROLES.includes(e.role) && isRankable(e) && wasActiveIn(e, repYear, repMonth + 1))
     .map(e => ({ ...e, ...managerPerf(e.id, repYear, repMonth) }))
     .sort((a, b) => { if (a.eligible !== b.eligible) return a.eligible ? -1 : 1; if (b.perfScore !== a.perfScore) return b.perfScore - a.perfScore; return (b.doneW || 0) - (a.doneW || 0); }),
-    [employees, repYear, repMonth, cg, kpiKey]);
+    [employees, repYear, repMonth, cg, projPseudoTasks, otherPseudoTasks, supportPseudoTasks, kpiKey]);
 
   // Bảng điểm điều hành NĂM (trung bình có điều chỉnh theo số tháng đủ ĐK, giống bảng nhân viên)
   const managerLeaderboard = useMemo(() => {
-    const raw = (employees || []).filter(e => MANAGER_EMP_ROLES.includes(e.role)).map(emp => {
-      const monthly = [...Array(12)].map((_, m) => inGradingScope(rankYear, m + 1) ? managerPerf(emp.id, rankYear, m) : EMPTY_MONTH);
+    const raw = (employees || []).filter(e => MANAGER_EMP_ROLES.includes(e.role) && isRankable(e) && wasActiveIn(e, rankYear, 1)).map(emp => {
+      const monthly = [...Array(12)].map((_, m) => inGradingScope(rankYear, m + 1) && wasActiveIn(emp, rankYear, m + 1) ? managerPerf(emp.id, rankYear, m) : EMPTY_MONTH);
       const eligibleMonths = monthly.filter(m => m.eligible);
       const resolvedW = Math.round(monthly.reduce((s, m) => s + (m.resolvedW || 0), 0) * 100) / 100;
       const doneW = Math.round(monthly.reduce((s, m) => s + (m.doneW || 0), 0) * 100) / 100;
@@ -380,7 +376,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
     const baseline = cntAll ? sumAll / cntAll : 0;
     return raw.map(e => { const v = e.eligibleMonths; const score = v ? Math.round((v / (v + PRIOR)) * e.rawScore + (PRIOR / (v + PRIOR)) * baseline) : null; const need = rankMinMonths(rankYear, new Date(), inGradingScope), prov = v > 0 && v < need; return { ...e, rawScore: v ? Math.round(e.rawScore) : null, baseline: Math.round(baseline), score: prov ? null : score, provisional: prov, needMonths: need }; })
       .sort((a, b) => { const aH = a.score !== null, bH = b.score !== null; if (aH !== bH) return aH ? -1 : 1; if (aH && bH && b.score !== a.score) return b.score - a.score; return (b.doneW || 0) - (a.doneW || 0); });
-  }, [employees, rankYear, cg, kpiKey]);
+  }, [employees, rankYear, cg, projPseudoTasks, otherPseudoTasks, supportPseudoTasks, kpiKey]);
 
   const leaderboard = useMemo(() => {
     const raw = (employees || []).map(emp => {
@@ -424,10 +420,9 @@ export default function useReports({ computed, computedGlobal, employees, curren
   }, [cg, employees, rankYear, projPseudoTasks, supportPseudoTasks, collabPseudoTasks, kpiKey]);
 
   const lateReasonStats = useMemo(() => { const lt = cg.filter(t => t.late_reason); const total = lt.length; return LATE_REASONS.map(r => { const tasksForReason = lt.filter(t => t.late_reason === r.value); return { ...r, count: tasksForReason.length, pct: total ? Math.round(tasksForReason.length / total * 100) : 0, tasks: tasksForReason }; }).filter(r => r.count > 0).sort((a, b) => b.count - a.count); }, [cg]);
-  // Cảnh báo quá tải tính theo KHỐI LƯỢNG QUY ĐỔI (activeW) chứ không đếm thô đầu việc — người ôm 12 việc
-  // hàng ngày (0.25 → 3 quy đổi) không bị coi ngang người ôm 8 dự án (8 quy đổi). Ngưỡng người dùng đặt được
-  // hiểu là "số việc quy đổi đang mở". Vẫn giữ activeCount để hiển thị số đầu việc thực tế cho dễ hình dung.
-  const overloadedEmps = useMemo(() => (employees || []).map(emp => { const active = computed.filter(t => t.eid === emp.id && !isCompletedStatus(t.status)); return { ...emp, activeCount: active.length, activeW: sumW(active) }; }).filter(e => e.activeW >= overloadThreshold).sort((a, b) => b.activeW - a.activeW), [employees, computed, overloadThreshold]);
+  // Cảnh báo quá tải: SỐ VIỆC đang mở (không tính việc hằng ngày) — không dùng hệ số vì hệ số Bảng KPI từ 0,2 tới 48,
+  // một việc lớn cũng vượt ngưỡng. So sánh khối lượng theo hệ số xem ở Cân bằng khối lượng.
+  const overloadedEmps = useMemo(() => (employees || []).map(emp => { const active = computed.filter(t => t.eid === emp.id && !isCompletedStatus(t.status)); return { ...emp, activeCount: active.length, activeMain: active.filter(t => !t.is_daily).length, activeW: sumW(active) }; }).filter(e => e.activeMain >= overloadThreshold).sort((a, b) => b.activeMain - a.activeMain || b.activeW - a.activeW), [employees, computed, overloadThreshold]);
 
   const myTrend = useMemo(() => { if (!currentUser?.employee_id) return []; const months = []; for (let i = 5; i >= 0; i--) { const d = new Date(today.getFullYear(), today.getMonth() - i, 1); const m = d.getMonth(), y = d.getFullYear(); const mt = computed.filter(t => { const td = new Date(t.deadline); return td.getFullYear() === y && td.getMonth() === m && (t.eid === currentUser.employee_id || parseJSON(t.collab_eids, []).includes(currentUser.employee_id)); }); months.push({ name: `T${m + 1}`, "Hoàn thành": mt.filter(t => isCompletedStatus(t.status)).length, "Tổng": mt.length }); } return months; }, [computed, currentUser]);
   // "Việc của tôi" — gộp ĐỦ khối lượng thực của nhân viên trên mọi module (đếm đầu việc, mỗi mục = 1):
@@ -437,7 +432,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
   const myTasks = useMemo(() => {
     const eid = currentUser?.employee_id;
     if (!eid) return null;
-    const inList = ids => parseJSON(ids, []).includes(eid);
+    const inList = ids => (Array.isArray(ids) ? ids : parseJSON(ids, [])).includes(eid);
     const my = computed.filter(t => t.eid === eid || inList(t.collab_eids));
     let total = my.length;
     let done = my.filter(t => isCompletedStatus(t.status)).length;
@@ -465,7 +460,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
   const myWorkList = useMemo(() => {
     const eid = currentUser?.employee_id;
     if (!eid) return [];
-    const inList = ids => parseJSON(ids, []).includes(eid);
+    const inList = ids => (Array.isArray(ids) ? ids : parseJSON(ids, [])).includes(eid);
     const stepStat = dlStr => { if (!dlStr) return "on_time"; const dd = new Date(dlStr); if (isNaN(dd)) return "on_time"; dd.setHours(0, 0, 0, 0); const dl = Math.ceil((dd - today) / 86400000); return dl < 0 ? "overdue" : dl <= 3 ? "nearly_due" : "on_time"; };
     const out = [];
     for (const t of computed) {
@@ -504,7 +499,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
   // Việc tôi ĐÃ HOÀN THÀNH trong tháng hiện tại (gộp mọi module) — để tự soi lại trước kỳ đánh giá
   const myDoneList = useMemo(() => {
     const eid = currentUser?.employee_id; if (!eid) return [];
-    const inList = ids => parseJSON(ids, []).includes(eid);
+    const inList = ids => (Array.isArray(ids) ? ids : parseJSON(ids, [])).includes(eid);
     const y = today.getFullYear(), m = today.getMonth();
     const inMonth = d => { if (!d) return false; const dd = new Date(d); return !isNaN(dd) && dd.getFullYear() === y && dd.getMonth() === m; };
     const out = [];

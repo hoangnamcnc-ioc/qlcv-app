@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { supabase } from "./supabase";
+import { readAll } from "./dbTolerant";
 import { getPreviewUrl, parseJSON, todayStr, fmtDate, getStatus } from "./helpers";
 import { extractFileText } from "./fileText";
 import { STATUS } from "./constants";
@@ -40,7 +41,11 @@ export default function Documents({ currentUser, isMobile, inp, showToast, canMa
     const p=(projects||[]).find(x=>x.id===assignProjId);
     if(!p||assignStepIdx===""){showToast&&showToast("Vui lòng chọn dự án và bước","error");return;}
     setAssigning(true);
-    const idx=Number(assignStepIdx);const steps=parseJSON(p.steps,[]);
+    const idx=Number(assignStepIdx);
+    // Lấy bản mới nhất: danh sách dự án trên máy có thể đã cũ, ghi đè sẽ mất phần người khác vừa cập nhật
+    const{data:pr,error:e0}=await supabase.from("projects").select("steps").eq("id",p.id);
+    const steps=parseJSON(pr?.[0]?.steps,[]);const picked=parseJSON(p.steps,[])[idx];
+    if(e0||!steps[idx]||steps[idx].content!==picked?.content){setAssigning(false);showToast&&showToast(e0?"Lỗi: "+(e0.message||""):"Các bước của dự án vừa thay đổi — đóng hộp này, bấm Làm mới rồi gán lại","error");return;}
     const cur=steps[idx].attachments||[];const seen=new Set(cur.map(f=>f.url));
     const merged=[...cur];for(const f of assignModal.atts){if(!seen.has(f.url)){merged.push({name:f.name,url:f.url,from_doc:assignModal.doc.doc_number});seen.add(f.url);}}
     const ns=steps.map((s,i)=>i===idx?{...s,attachments:merged}:s);
@@ -104,7 +109,7 @@ export default function Documents({ currentUser, isMobile, inp, showToast, canMa
     return data.map(d=>patchMap[d.id]?{...d,forwards:patchMap[d.id]}:d);
   };
 
-  useEffect(()=>{(async()=>{setLoading(true);try{const{data}=await supabase.from("documents").select("*").order("doc_date",{ascending:false});const visible=(data||[]).filter(canSeeIncoming);const marked=await markForwardViewed(visible);setItems(marked);}catch{}setLoading(false);})();},[]);
+  useEffect(()=>{(async()=>{setLoading(true);try{const{data,error}=await readAll(s=>supabase.from("documents").select(s).order("doc_date",{ascending:false}).order("id"),"*");if(error)showToast&&showToast("Lỗi tải văn bản: "+(error.message||""),"error");const visible=(data||[]).filter(canSeeIncoming);const marked=await markForwardViewed(visible);setItems(marked);}catch{}setLoading(false);})();},[]);
 
   const openForward=d=>setForwardModal({doc:d,to_id:"",note:""});
   const submitForward=async()=>{
@@ -146,7 +151,7 @@ export default function Documents({ currentUser, isMobile, inp, showToast, canMa
     else{const doc={id:`doc${Date.now()}`,...row,created:nowStr(),created_by:currentUser.full_name};const{error}=await supabase.from("documents").insert(doc);if(!error){setItems(p=>[doc,...p]);showToast&&showToast("Đã thêm văn bản");setForm(null);}else showToast&&showToast("Lỗi: "+(error.message||""),"error");}
     setSaving(false);};
 
-  const remove=async id=>{if(!await askConfirm("Xóa văn bản này?"))return;await supabase.from("documents").delete().eq("id",id);setItems(p=>p.filter(x=>x.id!==id));};
+  const remove=async id=>{if(!await askConfirm("Xóa văn bản này?"))return;const{error}=await supabase.from("documents").delete().eq("id",id);if(error){showToast&&showToast("Chưa xóa được: "+(error.message||""),"error");return;}setItems(p=>p.filter(x=>x.id!==id));};
 
   const toggleSelect=id=>setSelected(p=>{const n=new Set(p);n.has(id)?n.delete(id):n.add(id);return n;});
   // Chỉ chọn/xóa hàng loạt được các văn bản mình THỰC SỰ có quyền xóa (canManageDoc) — tránh TP/PTP

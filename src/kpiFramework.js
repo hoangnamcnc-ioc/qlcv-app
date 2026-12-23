@@ -49,8 +49,8 @@ export const commonFinal = row => {
 // common: kết quả commonFinal hoặc null.
 export const isScored = t => t.status === "completed" || t.status === "completed_late" || t.status === "overdue";
 export function frameworkScore(allItems, cfg, common) {
-  const items = allItems.filter(isScored);
-  const w = t => t.weight ?? 1;
+  const w = t => Math.max(0, Number(t.weight) || 0);
+  const items = allItems.filter(t => isScored(t) && w(t) > 0); // việc chưa gắn sản phẩm trong Bảng KPI: chưa tính
   const sum = f => Math.round(items.reduce((s, t) => s + f(t), 0) * 100) / 100;
   const isDone = t => t.status === "completed" || t.status === "completed_late";
   const assigned = sum(w);

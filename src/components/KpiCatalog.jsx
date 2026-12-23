@@ -1,7 +1,6 @@
 import { useState, useMemo } from "react";
 import { DIFFICULTY_CRITERIA, difficultyCoef, STANDARD_POINT } from "../kpiFramework";
 import { DEPTS, deptLabel } from "../constants";
-import { groupCoefCfg } from "../kpiConfig";
 
 const GROUPS = ["N1", "N2", "N3", "N4", "N5"];
 const norm = s => String(s || "").toLowerCase();
@@ -14,10 +13,10 @@ export function CatalogPicker({ items, dept, value, onPick, inp, initialQuery = 
   const cur = items.find(i => i.code === value);
   return (
     <div style={{ background: "#f8fafc", border: "1px solid #e5e7eb", borderRadius: 8, padding: "8px 10px" }}>
-      <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 4 }}>📚 Sản phẩm chuẩn (tính hệ số quy đổi KPI) {cur && <b style={{ color: "#4338ca" }}>· hệ số {cur.coef}</b>}</div>
+      <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 4 }}>📚 Sản phẩm trong Bảng KPI {cur && <b style={{ color: "#4338ca" }}>· hệ số {cur.coef}</b>}</div>
       <input value={q} onChange={e => setQ(e.target.value)} placeholder="Gõ để tìm sản phẩm chuẩn…" style={{ ...inp, marginBottom: 4 }} />
       <select value={value || ""} onChange={e => onPick(items.find(i => i.code === e.target.value) || null)} style={inp}>
-        <option value="">— Không chọn (hệ số mặc định 1) —</option>
+        <option value="">— Chưa chọn (chưa tính điểm KPI) —</option>
         {cur && !list.some(i => i.code === cur.code) && <option value={cur.code}>{cur.code} · {cur.name} (hệ số {cur.coef})</option>}
         {list.map(i => <option key={i.code} value={i.code}>{i.code} · {i.name.slice(0, 70)} (hệ số {i.coef})</option>)}
       </select>
@@ -27,8 +26,8 @@ export function CatalogPicker({ items, dept, value, onPick, inp, initialQuery = 
 
 const GROUP_HINT = { N1: "đơn giản, lặp lại, có biểu mẫu", N2: "chuyên môn thường xuyên, có quy trình", N3: "nghiên cứu, báo cáo chuyên đề", N4: "xây dựng văn bản quy phạm, kế hoạch mới", N5: "chiến lược, đề án lớn" };
 
-// Phần KPI trong form tạo việc: đánh dấu ĐỘT XUẤT, chọn SẢN PHẨM CHUẨN; không có trong danh mục thì chọn NHÓM N1–N5 (hệ số tạm, chờ Giám đốc đưa vào danh mục).
-export function TaskKpiFields({ items, dept, data, cfg, patch, inp, groupOk }) {
+// Phần KPI trong form tạo việc: đánh dấu ĐỘT XUẤT, chọn SẢN PHẨM CHUẨN; không có trong danh mục thì chọn NHÓM N1–N5 để đề nghị Giám đốc bổ sung vào Bảng KPI (chưa có hệ số nên chưa tính điểm).
+export function TaskKpiFields({ items, dept, data, patch, inp, groupOk }) {
   const hasCat = !!data.catalog_code;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -36,13 +35,13 @@ export function TaskKpiFields({ items, dept, data, cfg, patch, inp, groupOk }) {
         <input type="checkbox" checked={!!data.adhoc} onChange={e => patch({ adhoc: e.target.checked })} /> ⚡ Việc đột xuất (phát sinh ngoài kế hoạch — nên chọn nhóm "CH.DX" trong danh mục)
       </label>}
       <CatalogPicker key={data.adhoc ? "dx" : "n"} items={items} dept={dept} value={data.catalog_code} inp={inp} initialQuery={data.adhoc ? "đột xuất" : ""}
-        onPick={it => patch(it ? { catalog_code: it.code, catalog_group: null, weight: it.coef } : { catalog_code: null, weight: groupOk && data.catalog_group ? groupCoefCfg(cfg, data.catalog_group) : undefined })} />
+        onPick={it => patch(it ? { catalog_code: it.code, catalog_group: null, weight: it.coef } : { catalog_code: null })} />
       {groupOk && !hasCat && (
         <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "8px 10px" }}>
-          <div style={{ fontSize: 12, color: "#92400e", marginBottom: 4 }}>Việc <b>không có trong danh mục</b>: chọn nhóm độ khó để có hệ số tạm. Giám đốc sẽ xem xét đưa vào danh mục sản phẩm chuẩn.</div>
-          <select value={data.catalog_group || ""} onChange={e => patch({ catalog_group: e.target.value || null, weight: e.target.value ? groupCoefCfg(cfg, e.target.value) : undefined })} style={inp}>
+          <div style={{ fontSize: 12, color: "#92400e", marginBottom: 4 }}>Việc <b>không có trong Bảng KPI</b>: chọn nhóm để đề nghị Giám đốc bổ sung. Việc <b>chưa được tính điểm</b> cho tới khi sản phẩm được đưa vào Bảng KPI.</div>
+          <select value={data.catalog_group || ""} onChange={e => patch({ catalog_group: e.target.value || null })} style={inp}>
             <option value="">— Chọn nhóm N1–N5 —</option>
-            {["N1", "N2", "N3", "N4", "N5"].map(g => <option key={g} value={g}>{g} — {GROUP_HINT[g]} (hệ số tạm {groupCoefCfg(cfg, g)})</option>)}
+            {["N1", "N2", "N3", "N4", "N5"].map(g => <option key={g} value={g}>{g} — {GROUP_HINT[g]}</option>)}
           </select>
         </div>
       )}
@@ -50,38 +49,36 @@ export function TaskKpiFields({ items, dept, data, cfg, patch, inp, groupOk }) {
   );
 }
 
-// Hệ số KPI của 1 BƯỚC (dự án / việc khác): chọn sản phẩm chuẩn, hoặc nhóm N (mặc định N2).
-export function StepKpiFields({ items, dept, draft, patch, cfg, inp }) {
-  const coef = draft.catalog_code ? (items || []).find(i => i.code === draft.catalog_code)?.coef : groupCoefCfg(cfg, draft.grp || "N2");
-  return (
-    <div style={{ background: "#f8fafc", border: "1px solid #e5e7eb", borderRadius: 8, padding: "8px 10px" }}>
-      <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 4 }}>📊 Hệ số tính KPI của bước {coef != null && <b style={{ color: "#4338ca" }}>· {coef}</b>}</div>
-      <CatalogPicker items={items} dept={dept} value={draft.catalog_code} inp={inp} onPick={it => patch(it ? { catalog_code: it.code, coef: it.coef, grp: null } : { catalog_code: null, coef: null })} />
-      {!draft.catalog_code && (
-        <select value={draft.grp || "N2"} onChange={e => patch({ grp: e.target.value, coef: null })} style={{ ...inp, marginTop: 4 }}>
-          {["N1", "N2", "N3", "N4", "N5"].map(g => <option key={g} value={g}>{g} — {GROUP_HINT[g]} (hệ số {groupCoefCfg(cfg, g)})</option>)}
-        </select>
-      )}
-    </div>
-  );
+// Sản phẩm KPI của 1 BƯỚC (dự án / việc khác). Chưa chọn thì bước chưa được tính điểm.
+export function StepKpiFields({ items, dept, draft, patch, inp }) {
+  return <CatalogPicker items={items} dept={dept} value={draft.catalog_code} inp={inp} onPick={it => patch(it ? { catalog_code: it.code, coef: it.coef, grp: null } : { catalog_code: null, coef: null, grp: null })} />;
 }
 
-function ProposalRow({ p, onApprove, onDismiss, inp }) {
-  const [name, setName] = useState(p.title), [coef, setCoef] = useState(String(p.coef)), [grp, setGrp] = useState(p.grp);
+function ProposalRow({ p, items, onApprove, onAttach, onDismiss, inp }) {
+  const [name, setName] = useState(p.title), [coef, setCoef] = useState(""), [grp, setGrp] = useState(p.grp || "N2"), [mode, setMode] = useState("");
+  const btn = { padding: "6px 10px", border: "1px solid #d1d5db", borderRadius: 6, background: "#fff", fontSize: 12.5, cursor: "pointer" };
   return (
-    <div style={{ borderTop: "1px solid #fde68a", padding: "8px 0", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-      <input value={name} onChange={e => setName(e.target.value)} style={{ ...inp, flex: "1 1 260px" }} />
-      <select value={grp} onChange={e => setGrp(e.target.value)} style={{ ...inp, width: 70 }}>{["N1", "N2", "N3", "N4", "N5"].map(g => <option key={g}>{g}</option>)}</select>
-      <input type="number" step={0.1} value={coef} onChange={e => setCoef(e.target.value)} style={{ ...inp, width: 80 }} title="Hệ số quy đổi" />
-      <span style={{ fontSize: 11.5, color: "#92400e" }}>{p.count} việc · {deptLabel(p.dept)}</span>
-      <button disabled={!name.trim() || !(Number(coef) > 0)} onClick={() => onApprove(p, { name: name.trim(), coef: Number(coef), grp })} style={{ padding: "6px 12px", border: "none", borderRadius: 6, background: "#4f46e5", color: "#fff", fontSize: 12.5, cursor: "pointer" }}>✔ Đưa vào danh mục</button>
-      <button onClick={() => onDismiss(p)} style={{ padding: "6px 10px", border: "1px solid #d1d5db", borderRadius: 6, background: "#fff", fontSize: 12.5, cursor: "pointer" }} title="Giữ hệ số tạm, không đưa vào danh mục">Bỏ qua</button>
+    <div style={{ borderTop: "1px solid #fde68a", padding: "8px 0" }}>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        <b style={{ flex: "1 1 260px", fontSize: 12.5 }}>{p.title}</b>
+        <span style={{ fontSize: 11.5, color: "#92400e" }}>{p.count} việc · {deptLabel(p.dept)}{p.grp ? ` · đề nghị nhóm ${p.grp}` : ""}</span>
+        <button onClick={() => setMode(mode === "attach" ? "" : "attach")} style={btn}>📎 Gắn sản phẩm có sẵn</button>
+        <button onClick={() => setMode(mode === "new" ? "" : "new")} style={btn}>➕ Thêm sản phẩm mới</button>
+        {p.grp && <button onClick={() => onDismiss(p)} style={btn} title="Bỏ đề nghị; việc vẫn chưa được tính điểm cho tới khi gắn sản phẩm">Bỏ đề nghị</button>}
+      </div>
+      {mode === "attach" && <div style={{ marginTop: 6 }}><CatalogPicker items={items} dept={p.dept} value="" inp={inp} onPick={it => it && onAttach(p, it)} /></div>}
+      {mode === "new" && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+        <input value={name} onChange={e => setName(e.target.value)} style={{ ...inp, flex: "1 1 260px" }} />
+        <select value={grp} onChange={e => setGrp(e.target.value)} style={{ ...inp, width: 70 }}>{GROUPS.map(g => <option key={g}>{g}</option>)}</select>
+        <input type="number" step={0.1} value={coef} onChange={e => setCoef(e.target.value)} style={{ ...inp, width: 110 }} placeholder="Hệ số" title="Hệ số quy đổi (dùng công cụ tính ở trên)" />
+        <button disabled={!name.trim() || !(Number(coef) > 0)} onClick={() => onApprove(p, { name: name.trim(), coef: Number(coef), grp })} style={{ padding: "6px 12px", border: "none", borderRadius: 6, background: Number(coef) > 0 ? "#4f46e5" : "#c7d2fe", color: "#fff", fontSize: 12.5, cursor: "pointer" }}>✔ Đưa vào Bảng KPI</button>
+      </div>}
     </div>
   );
 }
 
 // Tab "Danh mục sản phẩm": xem/tìm danh mục, công cụ tính hệ số quy đổi, thêm/sửa (Admin/Giám đốc).
-export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposals = [], onApproveProposal, onDismissProposal }) {
+export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposals = [], onApproveProposal, onAttachProposal, onDismissProposal }) {
   const [q, setQ] = useState(""), [dept, setDept] = useState("all"), [form, setForm] = useState(null);
   const [hours, setHours] = useState(""), [sc, setSc] = useState([3, 3, 3, 3, 3]);
   const calc = difficultyCoef(hours, sc);
@@ -109,9 +106,9 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
 
       {canEdit && proposals.length > 0 && (
         <div style={{ ...card, padding: 16, border: "1px solid #fde68a", background: "#fffbeb" }}>
-          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>🆕 Đề xuất sản phẩm mới chờ đưa vào danh mục ({proposals.length})</div>
-          <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>Các việc được giao khi chưa có trong danh mục (đang dùng hệ số tạm theo nhóm N). Duyệt = thêm vào danh mục và gắn cho các việc cùng tên.</div>
-          {proposals.map(p => <ProposalRow key={p.key} p={p} onApprove={onApproveProposal} onDismiss={onDismissProposal} inp={inp} />)}
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>🆕 Việc chưa có sản phẩm trong Bảng KPI — chưa được tính điểm ({proposals.length})</div>
+          <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>Gộp theo tên việc. Gắn vào sản phẩm có sẵn, hoặc thêm sản phẩm mới kèm hệ số; áp dụng cho mọi việc cùng tên trong phòng.</div>
+          {proposals.slice(0, 60).map(p => <ProposalRow key={p.key} p={p} items={items} onApprove={onApproveProposal} onAttach={onAttachProposal} onDismiss={onDismissProposal} inp={inp} />)}
         </div>
       )}
 

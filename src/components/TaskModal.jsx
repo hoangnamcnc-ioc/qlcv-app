@@ -62,9 +62,8 @@ export default function TaskModal({
   const [previewImg, setPreviewImg] = useState(null);
   const [chkText, setChkText] = useState("");
   if (!modal) return null;
-  // Nhiệm vụ định kỳ HÀNG NGÀY (trọng số 0.25): việc nhanh, nhị phân (làm/chưa làm) → bỏ thanh tiến độ % và checklist,
-  // chỉ cần đánh dấu hoàn thành. Nhận diện qua template_id + weight 0.25 (chỉ tần suất hàng ngày mới có weight này).
-  const isDaily = !!modal.template_id && modal.weight === 0.25;
+  // Nhiệm vụ định kỳ HÀNG NGÀY (theo tần suất của mẫu): việc nhanh, làm/chưa làm → bỏ thanh tiến độ % và checklist.
+  const isDaily = !!modal.is_daily;
 
 
   return (
@@ -75,6 +74,9 @@ export default function TaskModal({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: 15 }}>Chi tiết</span>
             {modal.template_id && <span style={{ fontSize: 11, background: "#e0e7ff", color: "#4338ca", padding: "2px 8px", borderRadius: 8 }}>🔄 Định kỳ</span>}
+            {!(modal.weight > 0)
+              ? <span title="Người quản lý bấm Sửa để gắn sản phẩm" style={{ fontSize: 11, background: "#fffbeb", color: "#92400e", padding: "2px 8px", borderRadius: 8 }}>📚 Chưa gắn sản phẩm KPI, chưa tính điểm</span>
+              : <span style={{ fontSize: 11, background: "#eef2ff", color: "#4338ca", padding: "2px 8px", borderRadius: 8 }}>📚 {modal.catalog_code} · hệ số {modal.weight}</span>}
           </div>
           <button onClick={() => setModal(null)} style={{ background: "#f3f4f6", border: "none", cursor: "pointer", fontSize: 18, color: "#374151", width: isMobile ? 36 : 28, height: isMobile ? 36 : 28, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>✕</button>
         </div>

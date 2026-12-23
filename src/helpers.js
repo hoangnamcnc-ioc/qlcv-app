@@ -4,7 +4,7 @@ import { FREQUENCIES } from "./constants.js";
 // NGÀY HÔM TRƯỚC, nên .toISOString().split("T")[0] bị lùi mất 1 ngày (todayStr luôn tính "hôm nay"
 // thành hôm qua, khiến các việc định kỳ luôn bị trễ 1 ngày). Dùng thành phần ngày/tháng/năm THEO GIỜ
 // ĐỊA PHƯƠNG để tránh lệch.
-const toLocalYMD = d => { const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
+export const toLocalYMD = d => { const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
 export const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return toLocalYMD(x); };
 export const today = new Date(); today.setHours(0, 0, 0, 0);
 export const todayStr = toLocalYMD(today);
@@ -27,7 +27,6 @@ const addMonthsClamped = (d, n) => {
 };
 export const getNextDate = (from, freq) => { let d = new Date(from); if (freq === "monthly") d = addMonthsClamped(d, 1); else if (freq === "quarterly") d = addMonthsClamped(d, 3); else if (freq === "semiannual") d = addMonthsClamped(d, 6); else if (freq === "yearly") d = addMonthsClamped(d, 12); else { const f = FREQUENCIES.find(x => x.value === freq); if (f) d.setDate(d.getDate() + f.days); } return toLocalYMD(d); };
 // Quy đổi 1 lần tạo từ mẫu định kỳ thành bao nhiêu "việc" khi tính điểm hiệu suất — xem FREQUENCIES ở constants.js
-export const freqWeight = freq => FREQUENCIES.find(f => f.value === freq)?.weight ?? 1;
 // So sánh với thời điểm nhân viên YÊU CẦU duyệt (requested_at), không phải lúc người duyệt bấm duyệt (completed_at) —
 // tránh nhân viên bị tính "trễ" oan vì Trưởng/Phó phòng duyệt chậm. Việc không qua bước yêu cầu duyệt (vd. admin gán completed
 // trực tiếp) thì mới dùng completed_at làm mốc dự phòng.
@@ -72,9 +71,16 @@ export const sanitizeFileName = n => n
 // Word/Excel/PowerPoint trình duyệt không tự hiển thị được, phải mở qua Google Docs Viewer
 // mới xem trực tiếp trên tab mới thay vì bắt buộc tải về; PDF/ảnh trình duyệt đã tự hiển thị sẵn.
 // .zip/.rar/khác thì không có cách xem trước, vẫn phải tải về.
+export const isInternalUrl = (url, here = globalThis.location?.hostname) => {
+  let h; try { h = new URL(url, globalThis.location?.href).hostname; } catch { return true; }
+  return h === here || !h.includes(".") || h.startsWith("[") || /^(10|127)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\.|\.(local|lan|internal|localhost)$/.test(h);
+};
+// Năm cho các ô chọn: từ 2024 tới năm sau
+export const yearOptions = (from = 2024, now = new Date()) => Array.from({ length: Math.max(1, now.getFullYear() + 2 - from) }, (_, i) => from + i);
 export const getPreviewUrl = (url, name = "") => {
   const ext = name.split(".").pop().toLowerCase();
-  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx"].includes(ext)) return `https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`;
+  // Google không đọc được máy chủ nội bộ, và địa chỉ tệp nội bộ không nên gửi ra ngoài → mở/tải trực tiếp
+  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx"].includes(ext) && !isInternalUrl(url)) return `https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`;
   return url;
 };
 // Ép tải file về máy bất kể content-type gốc — thẻ <a download> không có tác dụng với URL

@@ -16,7 +16,7 @@ export async function getAll(table, select, order = "id") {
 }
 
 export async function loadDigestData() {
-  const [users, employees, tasks, depts, cfg, duty] = await Promise.all([
+  const [users, employees, tasks, depts, cfg, duty, templates] = await Promise.all([
     // disabled / left_at là cột mới (SQL 48) — chưa chạy SQL thì tự lùi về bản cũ để email vẫn chạy bình thường
     getAll("users", "id,username,full_name,role,employee_id,email,disabled").catch(() => getAll("users", "id,username,full_name,role,employee_id,email")),
     getAll("employees", "id,name,dept,role,oversees_dept,left_at").catch(() => getAll("employees", "id,name,dept,role,oversees_dept")),
@@ -24,7 +24,10 @@ export async function loadDigestData() {
     getAll("departments", "code,name", "code").catch(() => []),
     getAll("app_config", "key,value", "key").catch(() => []),
     getAll("duty_schedule", "date,leader,dc,ioc,note", "date"),
+    getAll("recurring_templates", "id,frequency").catch(() => []),
   ]);
+  const freq = new Map(templates.map(t => [t.id, t.frequency]));
+  for (const t of tasks) if (freq.has(t.template_id)) t.is_daily = freq.get(t.template_id) === "daily";
   let holidays = [];
   const h = cfg.find(r => r.key === "holidays");
   if (h) { try { const x = JSON.parse(h.value || "[]"); if (Array.isArray(x)) holidays = x; } catch { /* bỏ qua */ } }

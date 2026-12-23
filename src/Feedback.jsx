@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "./supabase";
+import { readAll } from "./dbTolerant";
 import { askConfirm } from "./dialog";
 
 const nowStr=()=>new Date().toLocaleString("vi-VN");
@@ -23,13 +24,13 @@ export default function Feedback({ currentUser, isMobile, inp, showToast, canMan
   const [filter,setFilter]=useState("all");
   const [reply,setReply]=useState({});
 
-  useEffect(()=>{(async()=>{setLoading(true);try{const{data}=await supabase.from("feedback").select("*").order("created",{ascending:false});setItems(data||[]);}catch{}setLoading(false);})();},[]);
+  useEffect(()=>{(async()=>{setLoading(true);try{const{data}=await readAll(s=>supabase.from("feedback").select(s).order("created",{ascending:false}).order("id"),"*");setItems(data||[]);}catch{}setLoading(false);})();},[]);
 
   const submit=async()=>{if(!form.content.trim()){showToast&&showToast("Nhập nội dung góp ý","error");return;}setSaving(true);const item={id:`fb${Date.now()}`,type:form.type,content:form.content.trim(),author:form.anonymous?"":currentUser.full_name,anonymous:form.anonymous,status:"new",reply:"",created:nowStr()};const{error}=await supabase.from("feedback").insert(item);if(!error){setItems(p=>[item,...p]);showToast&&showToast("Cảm ơn góp ý của bạn!");setShowForm(false);setForm({type:"feedback",content:"",anonymous:false});}else showToast&&showToast("Lỗi: "+(error.message||""),"error");setSaving(false);};
 
   const updateStatus=async(id,status)=>{const{error}=await supabase.from("feedback").update({status}).eq("id",id);if(!error)setItems(p=>p.map(x=>x.id===id?{...x,status}:x));else showToast&&showToast("Lỗi cập nhật","error");};
   const sendReply=async(id)=>{const txt=(reply[id]||"").trim();if(!txt)return;const{error}=await supabase.from("feedback").update({reply:txt,status:"done"}).eq("id",id);if(!error){setItems(p=>p.map(x=>x.id===id?{...x,reply:txt,status:"done"}:x));setReply(r=>({...r,[id]:""}));showToast&&showToast("Đã phản hồi");}else showToast&&showToast("Lỗi","error");};
-  const deleteItem=async(id)=>{if(!await askConfirm("Xóa góp ý này?"))return;await supabase.from("feedback").delete().eq("id",id);setItems(p=>p.filter(x=>x.id!==id));};
+  const deleteItem=async(id)=>{if(!await askConfirm("Xóa góp ý này?"))return;const{error}=await supabase.from("feedback").delete().eq("id",id);if(error){showToast&&showToast("Chưa xóa được: "+(error.message||""),"error");return;}setItems(p=>p.filter(x=>x.id!==id));};
 
   const filtered=useMemo(()=>filter==="all"?items:items.filter(i=>i.type===filter||i.status===filter),[items,filter]);
   const counts=useMemo(()=>({total:items.length,new:items.filter(i=>i.status==="new").length}),[items]);

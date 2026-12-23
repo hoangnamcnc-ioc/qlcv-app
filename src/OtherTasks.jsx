@@ -5,6 +5,8 @@ import { isAssignable } from "./constants";
 import { ViDate } from "./components/ViDate";
 import { StepKpiFields } from "./components/KpiCatalog";
 import { askConfirm, askPrompt } from "./dialog";
+import { isTop } from "./approvalRules";
+import { saveSteps } from "./dbTolerant";
 
 const DEPT_COLOR = {"HCTH":"#6366f1","QL-KTDL":"#0ea5e9","HT-NTS":"#10b981"};
 const today=new Date();today.setHours(0,0,0,0);
@@ -24,7 +26,7 @@ const isStepOverdue=s=>{if(!s.deadline||s.status==="done"||s.status==="skipped")
 const countOverdueSteps=stepsArr=>(stepsArr||[]).filter(isStepOverdue).length;
 
 // ───── Chi tiết nhiệm vụ ─────
-function TaskDetail({task,onClose,getEmp,employees,isMobile,onEdit,onDelete,onUpdateSteps,onUpdateTask,uploadFiles,uploadingFiles,inp,currentUser,canManage,onApproveCreate,onRejectCreate,canApproveCreate,catalog,kpiCfg}){
+function TaskDetail({task,onClose,getEmp,employees,isMobile,onEdit,onDelete,onUpdateSteps,onUpdateTask,uploadFiles,uploadingFiles,inp,currentUser,canManage,onApproveCreate,onRejectCreate,canApproveCreate,catalog}){
   const steps=parseJSON(task.steps,[]);
   const team=parseJSON(task.team,[]);
   const locked=!!task.locked; // Nhiệm vụ đã "Kết thúc" — khóa mọi tương tác cho tới khi Khôi phục
@@ -35,23 +37,24 @@ function TaskDetail({task,onClose,getEmp,employees,isMobile,onEdit,onDelete,onUp
   const doneCount=steps.filter(s=>s.status==="done").length;
   const pct=steps.length?Math.round(doneCount/steps.length*100):0;
   const myEid=currentUser?.employee_id;
-  const isCreator=task.created_by===currentUser?.full_name;
+  const isCreator=task.created_by_id?task.created_by_id===currentUser?.id:task.created_by===currentUser?.full_name;
   const isLeaderOfTask=myEid&&team.some(m=>m.eid===myEid&&(m.role==="leader"||m.role==="deputy"));
   const canEditTask=canManage||isLeaderOfTask;
   const canDeleteTask=isCreator||canManage;
   const canEditStep=(s)=>canEditTask||(myEid&&s.lead_eid===myEid);
-  const canApprove=canEditTask; // Tổ trưởng, Tổ phó hoặc quản lý mới được duyệt
+  // Tổ trưởng, Tổ phó hoặc quản lý duyệt — nhưng không ai tự duyệt bước mình chủ trì (Ban Giám đốc duyệt được mọi bước)
+  const canApprove=s=>canEditTask&&(isTop(currentUser)||!s.lead_eid||s.lead_eid!==myEid);
 
-  const setStepStatus=async(idx,status)=>{const ns=steps.map((s,i)=>i===idx?{...s,status}:s);await onUpdateSteps(task,ns);};
-  const requestStepDone=async(idx)=>{const ns=steps.map((s,i)=>i===idx?{...s,status:"pending_approval",requested_by:currentUser.full_name,requested_at:new Date().toLocaleDateString("vi-VN")}:s);await onUpdateSteps(task,ns);};
-  const rejectStep=async(idx)=>{const ns=steps.map((s,i)=>i===idx?{...s,status:"doing"}:s);await onUpdateSteps(task,ns);};
+  const setStepStatus=async(idx,status)=>{const ns=steps.map((s,i)=>i===idx?{...s,status}:s);if(!await onUpdateSteps(task,ns))return;};
+  const requestStepDone=async(idx)=>{const ns=steps.map((s,i)=>i===idx?{...s,status:"pending_approval",requested_by:currentUser.full_name,requested_at:new Date().toLocaleDateString("vi-VN")}:s);if(!await onUpdateSteps(task,ns))return;};
+  const rejectStep=async(idx)=>{const ns=steps.map((s,i)=>i===idx?{...s,status:"doing"}:s);if(!await onUpdateSteps(task,ns))return;};
   const [approvalPopup,setApprovalPopup]=useState(null); // {idx,quality,note}
-  const confirmApproval=async()=>{const{idx,quality,note}=approvalPopup;const ns=steps.map((s,i)=>i===idx?{...s,status:"done",quality,quality_note:note,approved_by:currentUser.full_name,approved_at:new Date().toLocaleDateString("vi-VN")}:s);await onUpdateSteps(task,ns);setApprovalPopup(null);};
+  const confirmApproval=async()=>{const{idx,quality,note}=approvalPopup;const ns=steps.map((s,i)=>i===idx?{...s,status:"done",quality,quality_note:note,approved_by:currentUser.full_name,approved_at:new Date().toLocaleDateString("vi-VN")}:s);if(!await onUpdateSteps(task,ns))return;setApprovalPopup(null);};
   const openEditStep=(s,idx)=>{setEditStep(idx);setStepDraft({...s});};
-  const saveStep=async()=>{const ns=steps.map((s,i)=>i===editStep?stepDraft:s);await onUpdateSteps(task,ns);setEditStep(null);setStepDraft(null);};
-  const deleteStep=async idx=>{if(!await askConfirm("Xóa bước này?"))return;const ns=steps.filter((_,i)=>i!==idx).map((s,i)=>({...s,id:i+1}));await onUpdateSteps(task,ns);};
-  const addStep=async()=>{const ns=[...steps,{id:steps.length+1,content:"Bước mới",deadline:"",lead_eid:"",collab_eids:[],status:"pending",note:""}];await onUpdateSteps(task,ns);setEditStep(ns.length-1);setStepDraft(ns[ns.length-1]);};
-  const insertStepAfter=async(idx)=>{const newStep={content:"Bước mới",deadline:"",lead_eid:"",collab_eids:[],status:"pending",note:""};const ns=[...steps.slice(0,idx+1),newStep,...steps.slice(idx+1)].map((s,i)=>({...s,id:i+1}));await onUpdateSteps(task,ns);setEditStep(idx+1);setStepDraft(ns[idx+1]);};
+  const saveStep=async()=>{const ns=steps.map((s,i)=>i===editStep?stepDraft:s);if(!await onUpdateSteps(task,ns))return;setEditStep(null);setStepDraft(null);};
+  const deleteStep=async idx=>{if(!await askConfirm("Xóa bước này?"))return;const ns=steps.filter((_,i)=>i!==idx).map((s,i)=>({...s,id:i+1}));if(!await onUpdateSteps(task,ns))return;};
+  const addStep=async()=>{const ns=[...steps,{id:steps.length+1,content:"Bước mới",deadline:"",lead_eid:"",collab_eids:[],status:"pending",note:""}];if(!await onUpdateSteps(task,ns))return;setEditStep(ns.length-1);setStepDraft(ns[ns.length-1]);};
+  const insertStepAfter=async(idx)=>{const newStep={content:"Bước mới",deadline:"",lead_eid:"",collab_eids:[],status:"pending",note:""};const ns=[...steps.slice(0,idx+1),newStep,...steps.slice(idx+1)].map((s,i)=>({...s,id:i+1}));if(!await onUpdateSteps(task,ns))return;setEditStep(idx+1);setStepDraft(ns[idx+1]);};
 
   const sortedTeam=[...team].sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role));
   const teamEmps=team.map(m=>getEmp(m.eid)).filter(Boolean);
@@ -113,11 +116,11 @@ function TaskDetail({task,onClose,getEmp,employees,isMobile,onEdit,onDelete,onUp
               {canEditStep(s)&&s.status!=="done"&&s.status!=="pending_approval"&&["pending","doing","skipped"].map(k=>{const v=STEP_STATUS[k];const blocked=k==="doing"&&!prevCleared(idx);return(<button key={k} disabled={blocked} title={blocked?"Cần hoàn thành hoặc bỏ qua các bước trước đã":""} onClick={()=>setStepStatus(idx,k)} style={{padding:"3px 8px",border:"1px solid "+(s.status===k?v.col:"#e5e7eb"),borderRadius:6,background:s.status===k?v.bg:"#fff",color:s.status===k?v.col:"#9ca3af",cursor:blocked?"not-allowed":"pointer",opacity:blocked?0.45:1,fontSize:12.5,fontWeight:s.status===k?600:400}}>{v.label}</button>);})}
               {canEditStep(s)&&(s.status==="pending"||s.status==="doing")&&(prevCleared(idx)?<button onClick={()=>requestStepDone(idx)} style={{padding:"3px 10px",border:"1px solid #fbbf24",borderRadius:6,background:"#fffbeb",color:"#92400e",cursor:"pointer",fontSize:12.5,fontWeight:600}}>📨 Yêu cầu hoàn thành</button>:<span style={{fontSize:11,color:"#9ca3af",alignSelf:"center",background:"#f8fafc",padding:"3px 8px",borderRadius:6}}>🔒 Chờ bước trước hoàn thành</span>)}
               {/* Tổ trưởng/Tổ phó: duyệt hoặc từ chối yêu cầu */}
-              {s.status==="pending_approval"&&canApprove&&<>
+              {s.status==="pending_approval"&&canApprove(s)&&<>
                 <button onClick={()=>setApprovalPopup({idx,quality:1,note:""})} style={{padding:"3px 10px",border:"1px solid #16a34a",borderRadius:6,background:"#f0fdf4",color:"#15803d",cursor:"pointer",fontSize:12.5,fontWeight:600}}>✅ Duyệt & đánh giá</button>
                 <button onClick={()=>rejectStep(idx)} style={{padding:"3px 10px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",color:"#dc2626",cursor:"pointer",fontSize:12.5}}>↩ Từ chối, làm lại</button>
               </>}
-              <button onClick={()=>openEditStep(s,idx)} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:6,background:"#f9fafb",cursor:"pointer",fontSize:12.5,marginLeft:"auto"}}>✏️ Sửa</button>
+              {canEditStep(s)&&(s.status!=="done"||canApprove(s))&&<button onClick={()=>openEditStep(s,idx)} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:6,background:"#f9fafb",cursor:"pointer",fontSize:12.5,marginLeft:"auto"}}>✏️ Sửa</button>}
               {canEditTask&&<button onClick={()=>insertStepAfter(idx)} style={{padding:"3px 8px",border:"1px solid #93c5fd",borderRadius:6,background:"#eff6ff",cursor:"pointer",fontSize:12.5,color:"#1d4ed8"}}>⤵ Chèn dưới</button>}
               {canEditTask&&<button onClick={()=>deleteStep(idx)} style={{padding:"3px 8px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",cursor:"pointer",fontSize:11,color:"#dc2626"}}>🗑️</button>}
             </div>}
@@ -165,7 +168,7 @@ function TaskDetail({task,onClose,getEmp,employees,isMobile,onEdit,onDelete,onUp
         <div style={{padding:18,display:"flex",flexDirection:"column",gap:10}}>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Nội dung công việc</label><textarea value={stepDraft.content||""} onChange={e=>setStepDraft(d=>({...d,content:e.target.value}))} rows={2} style={{...inp,resize:"vertical"}}/></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Hạn hoàn thành</label><ViDate value={stepDraft.deadline||""} onChange={e=>setStepDraft(d=>({...d,deadline:e.target.value}))} style={inp}/></div>
-          {catalog&&kpiCfg&&<StepKpiFields items={catalog} dept={task.dept} draft={stepDraft} patch={pt=>setStepDraft(d=>({...d,...pt}))} cfg={kpiCfg} inp={inp}/>}
+          {canApprove(stepDraft)?<StepKpiFields items={catalog} dept={getEmp(stepDraft.lead_eid)?.dept||task.dept} draft={stepDraft} patch={pt=>setStepDraft(d=>({...d,...pt}))} inp={inp}/>:<div style={{fontSize:12,color:"#92400e"}}>📚 Sản phẩm KPI: {stepDraft.catalog_code||"chưa gắn"} (người duyệt bước này mới được gắn/đổi)</div>}
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>👤 Người chủ trì</label><select value={stepDraft.lead_eid||""} onChange={e=>setStepDraft(d=>({...d,lead_eid:e.target.value}))} style={inp}><option value="">— Không gán —</option>{teamEmps.map(e=><option key={e.id} value={e.id}>{e.name} ({e.dept})</option>)}</select></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>🤝 Người phối hợp (chọn nhiều)</label><div style={{display:"flex",flexWrap:"wrap",gap:6,maxHeight:140,overflowY:"auto",padding:"4px 0"}}>{teamEmps.map(e=>{const sel=(stepDraft.collab_eids||[]).includes(e.id);const isLead=stepDraft.lead_eid===e.id;return(<button key={e.id} disabled={isLead} onClick={()=>{const c=stepDraft.collab_eids||[];const nc=sel?c.filter(x=>x!==e.id):[...c,e.id];setStepDraft(d=>({...d,collab_eids:nc}));}} style={{padding:"4px 10px",border:"1.5px solid "+(sel?"#16a34a":"#e5e7eb"),borderRadius:20,background:sel?"#dcfce7":"#fff",color:sel?"#15803d":"#6b7280",cursor:isLead?"default":"pointer",fontSize:11,fontWeight:sel?600:400,opacity:isLead?0.4:1}}>{sel&&"✓ "}{e.name}{isLead&&" (chủ trì)"}</button>);})}</div></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Ghi chú</label><input value={stepDraft.note||""} onChange={e=>setStepDraft(d=>({...d,note:e.target.value}))} style={inp}/></div>
@@ -229,7 +232,7 @@ function TaskForm({form,setForm,onClose,onSave,employees,isMobile,inp,saving}){
 }
 
 // ───── COMPONENT CHÍNH ─────
-export default function OtherTasks({ catalog, kpiCfg, currentUser, employees, getEmp, isMobile, inp, showToast, tasksData, setTasksData, uploadFiles, uploadingFiles, openTaskId, onTaskOpened }) {
+export default function OtherTasks({ catalog, currentUser, employees, getEmp, isMobile, inp, showToast, tasksData, setTasksData, uploadFiles, uploadingFiles, openTaskId, onTaskOpened }) {
   // Dùng state chung từ App.jsx nếu được truyền vào (để thông báo chờ duyệt cập nhật ngay lập tức),
   // ngược lại tự tải và quản lý state riêng.
   const [localTasks,setLocalTasks]=useState([]);
@@ -256,7 +259,7 @@ export default function OtherTasks({ catalog, kpiCfg, currentUser, employees, ge
   const canSelfCreate=currentUser?.role==="staff"&&!!myEid;
   // Ai được DUYỆT việc tự tạo: admin/BGĐ (mọi phòng) hoặc Trưởng/Phó phòng ĐÚNG phòng của người tạo
   const isDeptMgrOf=t=>{if(["admin","director"].includes(currentUser?.role))return true;const isMgr=["manager","deputy_manager","manager_hcth"].includes(currentUser?.role);return isMgr&&!!otherUserDept&&t.dept===otherUserDept;};
-  const partOf=t=>{const set=new Set(parseJSON(t.team,[]));parseJSON(t.steps,[]).forEach(s=>{if(s.lead_eid)set.add(s.lead_eid);parseJSON(s.collab_eids,[]).forEach(c=>set.add(c));});return[...set];};
+  const partOf=t=>{const set=new Set(parseJSON(t.team,[]).map(m=>typeof m==="string"?m:m?.eid).filter(Boolean));parseJSON(t.steps,[]).forEach(s=>{if(s.lead_eid)set.add(s.lead_eid);(Array.isArray(s.collab_eids)?s.collab_eids:parseJSON(s.collab_eids,[])).forEach(c=>set.add(c));});return[...set];};
   const visibleTasks=useMemo(()=>{
     if(["admin","director"].includes(currentUser?.role))return tasks;
     const isMgr=["manager","deputy_manager","manager_hcth"].includes(currentUser?.role);
@@ -306,10 +309,10 @@ export default function OtherTasks({ catalog, kpiCfg, currentUser, employees, ge
   const approveCreate=async(t)=>{const{error}=await supabase.from("other_tasks").update({pending_create:false}).eq("id",t.id);if(!error){setTasks(p=>p.map(x=>x.id===t.id?{...x,pending_create:false}:x));setDetail(null);showToast&&showToast("Đã duyệt — nhiệm vụ được chính thức ghi nhận");}else showToast&&showToast("Lỗi: "+(error.message||""),"error");};
   const rejectCreate=async(t,reason)=>{const r=(reason||"").trim();if(r.length<5){showToast&&showToast("Bắt buộc nêu rõ lý do từ chối (ít nhất 5 ký tự)","error");return;}const patch={pending_create:false,create_rejected:true,create_reject_reason:r,create_rejected_by:currentUser.full_name,create_rejected_at:nowStr()};const{error}=await supabase.from("other_tasks").update(patch).eq("id",t.id);if(!error){setTasks(p=>p.map(x=>x.id===t.id?{...x,...patch}:x));setDetail(null);showToast&&showToast("Đã từ chối — lý do đã được ghi lại làm bằng chứng");}else showToast&&showToast("Lỗi: "+(error.message||""),"error");};
 
-  const deleteTask=async id=>{if(!await askConfirm("Xóa vĩnh viễn nhiệm vụ này?"))return;await supabase.from("other_tasks").delete().eq("id",id);setTasks(p=>p.filter(x=>x.id!==id));setDetail(null);showToast&&showToast("Đã xóa nhiệm vụ");};
-  const updateSteps=async(task,newSteps)=>{const stepsStr=JSON.stringify(newSteps);const{error}=await supabase.from("other_tasks").update({steps:stepsStr}).eq("id",task.id);if(!error){setTasks(p=>p.map(x=>x.id===task.id?{...x,steps:stepsStr}:x));setDetail(d=>d&&d.id===task.id?{...d,steps:stepsStr}:d);}else showToast&&showToast("Lỗi cập nhật bước","error");};
+  const deleteTask=async id=>{if(!await askConfirm("Xóa vĩnh viễn nhiệm vụ này?"))return;const{error}=await supabase.from("other_tasks").delete().eq("id",id);if(error){showToast&&showToast("Chưa xóa được: "+(error.message||""),"error");return;}setTasks(p=>p.filter(x=>x.id!==id));setDetail(null);showToast&&showToast("Đã xóa nhiệm vụ");};
+  const updateSteps=async(task,newSteps)=>{const{error,conflict,steps:stepsStr}=await saveSteps(supabase,"other_tasks",task,newSteps);if(conflict){setTasks(p=>p.map(x=>x.id===task.id?{...x,steps:stepsStr}:x));setDetail(null);showToast&&showToast("Có người vừa sửa cùng bước này — đã nạp bản mới nhất, hãy mở lại và thao tác lại","error");return false;}if(!error){setTasks(p=>p.map(x=>x.id===task.id?{...x,steps:stepsStr}:x));setDetail(d=>d&&d.id===task.id?{...d,steps:stepsStr}:d);}else showToast&&showToast("Chưa lưu được bước: "+(error.message||""),"error");return !error;};
   // Cập nhật trường bất kỳ của nhiệm vụ (dùng cho Kết thúc/Khôi phục nhiệm vụ - cột locked)
-  const updateTask=async(task,fields)=>{const{error}=await supabase.from("other_tasks").update(fields).eq("id",task.id);if(!error){setTasks(p=>p.map(x=>x.id===task.id?{...x,...fields}:x));setDetail(d=>d&&d.id===task.id?{...d,...fields}:d);}else showToast&&showToast("Lỗi cập nhật nhiệm vụ","error");};
+  const updateTask=async(task,fields)=>{const{error}=await supabase.from("other_tasks").update(fields).eq("id",task.id);if(!error){setTasks(p=>p.map(x=>x.id===task.id?{...x,...fields}:x));setDetail(d=>d&&d.id===task.id?{...d,...fields}:d);}else showToast&&showToast("Lỗi cập nhật nhiệm vụ","error");return !error;};
 
   return (<div style={{display:"flex",flexDirection:"column",gap:14}}>
     <div style={{display:"flex",justifyContent:"flex-end"}}>{(canManage||canSelfCreate)&&<button onClick={openCreate} style={{background:"#059669",color:"#fff",border:"none",borderRadius:8,padding:isMobile?"6px 12px":"7px 16px",fontSize:isMobile?12:13,cursor:"pointer",fontWeight:500}}>+ {canManage?"Nhiệm vụ khác":"Tự tạo nhiệm vụ khác"}</button>}</div>
@@ -386,6 +389,6 @@ export default function OtherTasks({ catalog, kpiCfg, currentUser, employees, ge
     )}
 
     {form&&<TaskForm form={form} setForm={setForm} onClose={()=>setForm(null)} onSave={saveTask} employees={employees} isMobile={isMobile} inp={inp} saving={saving}/>}
-    {detail&&<TaskDetail catalog={catalog} kpiCfg={kpiCfg} task={detail} onClose={()=>setDetail(null)} getEmp={getEmp} employees={employees} isMobile={isMobile} onEdit={()=>openEdit(detail)} onDelete={()=>deleteTask(detail.id)} onUpdateSteps={updateSteps} onUpdateTask={updateTask} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} inp={inp} currentUser={currentUser} canManage={canManage} onApproveCreate={approveCreate} onRejectCreate={rejectCreate} canApproveCreate={isDeptMgrOf(detail)}/>}
+    {detail&&<TaskDetail catalog={catalog} task={detail} onClose={()=>setDetail(null)} getEmp={getEmp} employees={employees} isMobile={isMobile} onEdit={()=>openEdit(detail)} onDelete={()=>deleteTask(detail.id)} onUpdateSteps={updateSteps} onUpdateTask={updateTask} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} inp={inp} currentUser={currentUser} canManage={canManage} onApproveCreate={approveCreate} onRejectCreate={rejectCreate} canApproveCreate={isDeptMgrOf(detail)}/>}
   </div>);
 }

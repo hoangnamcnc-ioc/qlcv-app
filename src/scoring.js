@@ -5,8 +5,8 @@
 import { KPI_DEFAULT } from "./kpiConfig.js";
 import { frameworkScore } from "./kpiFramework.js";
 
-// Trọng số = hệ số quy đổi của sản phẩm (mặc định 1; nhiệm vụ định kỳ/hỗ trợ gắn sẵn t.weight).
-export const w = t => t.weight ?? 1;
+// Trọng số = hệ số quy đổi của sản phẩm trong Bảng KPI (catalogCoef.js); chưa gắn sản phẩm = 0 (chưa tính điểm).
+export const w = t => Math.max(0, Number(t.weight) || 0);
 export const sumW = arr => Math.round(arr.reduce((s, t) => s + w(t), 0) * 100) / 100;
 
 // Điểm cá nhân. items = việc ĐÃ ĐẾN HẠN trong tháng { status, weight, lateDays, rework }; common = điểm tiêu chí chung (hoặc null).

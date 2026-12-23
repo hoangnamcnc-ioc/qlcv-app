@@ -1,14 +1,17 @@
 import { useState, useMemo, useEffect } from "react";
 import { supabase } from "./supabase";
-import { DEPT_COLOR, SUPPORT_CHANNELS, SUPPORT_CHANNELS_BY_CATEGORY, SUPPORT_CONTENT_LABEL, SUPPORT_DIFFICULTY, SUPPORT_CATEGORIES } from "./constants";
+import { DEPT_COLOR, SUPPORT_CHANNELS, SUPPORT_CHANNELS_BY_CATEGORY, SUPPORT_CONTENT_LABEL, SUPPORT_CATEGORIES } from "./constants";
 import { todayStr, getFileIcon, parseJSON, getPreviewUrl, fmtDate } from "./helpers";
 import { ViDate } from "./components/ViDate";
 import { askConfirm } from "./dialog";
+import { CatalogPicker } from "./components/KpiCatalog";
+import { catalogMap, coefOf } from "./catalogCoef";
+import { canVerifySupport } from "./approvalRules";
+import { writeTolerant, readAll } from "./dbTolerant";
 
 // ───── Hỗ trợ người dùng/PAHT và vận hành DC — nền tảng số dùng chung (điện thoại/Zalo) ─────
-// Mỗi trường hợp ghi nhận xong là tính "hoàn thành" ngay (không có bước duyệt) — quy đổi thành điểm hiệu suất
-// theo trọng số độ khó trong useReports.js (Khó=1, Trung bình=1/2, Nhanh=1/4 nhiệm vụ).
-export default function SupportCases({ currentUser, employees, getEmp, isMobile, inp, showToast, onScoringChange, uploadFiles, uploadingFiles }) {
+// Trường hợp được tính điểm KPI khi: (1) đã gắn sản phẩm trong Bảng KPI và (2) lãnh đạo phòng/BGĐ đã xác nhận.
+export default function SupportCases({ catalog, currentUser, employees, getEmp, isMobile, inp, showToast, onScoringChange, uploadFiles, uploadingFiles }) {
   const [cases, setCases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -19,8 +22,12 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
   const [showTrash, setShowTrash] = useState(false);
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
+  const catMap = useMemo(() => catalogMap(catalog), [catalog]);
+  const coef = c => coefOf(c.catalog_code, catMap);
 
   const myEid = currentUser?.employee_id;
+  const myDept = getEmp(myEid)?.dept;
+  const canVerify = c => canVerifySupport(currentUser, myDept, getEmp(c.eid), Array.isArray(c.collab_eids) ? c.collab_eids : parseJSON(c.collab_eids, []));
   const canManage = ["admin", "director", "manager_hcth", "manager", "deputy_manager"].includes(currentUser?.role);
 
   // Người xử lý chỉ chọn trong phạm vi phòng ban phù hợp từng tab:
@@ -36,26 +43,29 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
 
   useEffect(() => { (async () => {
     setLoading(true);
-    try { const { data } = await supabase.from("support_cases").select("*").order("created", { ascending: false }); setCases(data || []); }
-    catch { showToast && showToast("Lỗi tải danh sách hỗ trợ", "error"); }
+    const { data, error } = await readAll(c => supabase.from("support_cases").select(c).order("created", { ascending: false }).order("id"), "*");
+    if (error) showToast && showToast("Lỗi tải danh sách hỗ trợ", "error"); else setCases(data);
     setLoading(false);
   })(); }, []);
 
-  const openCreate = () => { const myEmp = (employees || []).find(e => e.id === myEid); setForm({ category: catTab, channel: catChannels[0], content: "", result: "", eid: myEmp && catDepts.includes(myEmp.dept) ? myEid : "", collab_eids: [], difficulty: "medium", created: todayStr, attachments: [] }); };
+  const openCreate = () => { const myEmp = (employees || []).find(e => e.id === myEid); setForm({ category: catTab, channel: catChannels[0], content: "", result: "", eid: myEmp && catDepts.includes(myEmp.dept) ? myEid : "", collab_eids: [], difficulty: "medium", catalog_code: null, created: todayStr, attachments: [] }); };
   const openEdit = (c) => setForm({ ...c, collab_eids: parseJSON(c.collab_eids, []), attachments: parseJSON(c.attachments, []) });
 
-  const saveCase = async () => {
+  const saveCase = async (verify = false) => {
     if (!form.content.trim() || !form.eid) { showToast && showToast("Nhập nội dung và chọn người xử lý", "error"); return; }
     if (!form.result.trim()) { showToast && showToast("Nhập kết quả giải quyết", "error"); return; }
+    if (verify && !form.catalog_code) { showToast && showToast("Chọn sản phẩm trong Bảng KPI trước khi xác nhận", "error"); return; }
+    // Sửa nội dung thì phải xác nhận lại
+    const ver = verify ? { verified_by: currentUser.full_name, verified_at: todayStr } : { verified_by: null, verified_at: null };
     setSaving(true);
     if (form.id) {
-      const upd = { category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty, created: form.created || todayStr, attachments: JSON.stringify(form.attachments || []) };
-      const { error } = await supabase.from("support_cases").update(upd).eq("id", form.id);
+      const upd = { category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty || "medium", catalog_code: form.catalog_code || null, ...ver, created: form.created || todayStr, attachments: JSON.stringify(form.attachments || []) };
+      const { error } = await writeTolerant(r => supabase.from("support_cases").update(r).eq("id", form.id), upd);
       if (!error) { setCases(p => p.map(x => x.id === form.id ? { ...x, ...upd } : x)); showToast && showToast("Đã cập nhật"); setForm(null); onScoringChange?.(); }
       else showToast && showToast("Lỗi: " + (error.message || ""), "error");
     } else {
-      const c = { id: `sc${Date.now()}`, category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty, created: form.created || todayStr, created_by: currentUser.full_name, attachments: JSON.stringify(form.attachments || []) };
-      const { error } = await supabase.from("support_cases").insert(c);
+      const c = { id: `sc${Date.now()}`, category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty || "medium", catalog_code: form.catalog_code || null, ...ver, created: form.created || todayStr, created_by: currentUser.full_name, attachments: JSON.stringify(form.attachments || []) };
+      const { error } = await writeTolerant(r => supabase.from("support_cases").insert(r), c);
       if (!error) { setCases(p => [c, ...p]); showToast && showToast("Đã ghi nhận trường hợp hỗ trợ"); setForm(null); onScoringChange?.(); }
       else showToast && showToast("Lỗi: " + (error.message || ""), "error");
     }
@@ -82,9 +92,11 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
   };
   // Xác nhận đã rà soát — cho Trưởng/Phó phòng/BGĐ kiểm soát các trường hợp tự ghi nhận, hạn chế lạm dụng
   const verifyCase = async (c) => {
+    if (!canVerify(c)) { showToast && showToast("Không tự xác nhận trường hợp của mình — cần cấp trên xác nhận", "error"); return; }
+    if (!c.catalog_code) { showToast && showToast("Chọn sản phẩm trong Bảng KPI rồi bấm Lưu & xác nhận", "error"); openEdit(c); return; }
     const upd = { verified_by: currentUser.full_name, verified_at: todayStr };
     const { error } = await supabase.from("support_cases").update(upd).eq("id", c.id);
-    if (!error) { setCases(p => p.map(x => x.id === c.id ? { ...x, ...upd } : x)); showToast && showToast("Đã xác nhận"); }
+    if (!error) { setCases(p => p.map(x => x.id === c.id ? { ...x, ...upd } : x)); showToast && showToast("Đã xác nhận"); onScoringChange?.(); }
     else showToast && showToast("Lỗi: " + (error.message || ""), "error");
   };
 
@@ -102,11 +114,11 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
   const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
   const exportCSV = () => {
-    const header = ["Ngày xử lý", "Phân loại", "Kênh", "Nội dung", "Kết quả giải quyết", "Người xử lý chính", "Phòng ban", "Phối hợp", "Độ khó", "Quy đổi việc", "Xác nhận"];
+    const header = ["Ngày xử lý", "Phân loại", "Kênh", "Nội dung", "Kết quả giải quyết", "Người xử lý chính", "Phòng ban", "Phối hợp", "Sản phẩm KPI", "Hệ số", "Xác nhận"];
     const rows = filtered.map(c => { const emp = getEmp(c.eid); return [
       c.created, SUPPORT_CATEGORIES[c.category || "support"]?.label || "", SUPPORT_CHANNELS[c.channel]?.label || "",
       `"${(c.content || "").replace(/"/g, '""')}"`, `"${(c.result || "").replace(/"/g, '""')}"`,
-      emp?.name || "", emp?.dept || "", `"${parseJSON(c.collab_eids, []).map(id => getEmp(id)?.name).filter(Boolean).join("; ")}"`, SUPPORT_DIFFICULTY[c.difficulty]?.label || "", SUPPORT_DIFFICULTY[c.difficulty]?.weight ?? "",
+      emp?.name || "", emp?.dept || "", `"${parseJSON(c.collab_eids, []).map(id => getEmp(id)?.name).filter(Boolean).join("; ")}"`, c.catalog_code || "", coef(c) || "",
       c.verified_by ? `Đã xác nhận (${c.verified_by})` : "Chưa xác nhận",
     ].join(","); });
     const csv = "﻿" + [header.join(","), ...rows].join("\n");
@@ -115,11 +127,10 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
   };
 
   const stats = useMemo(() => {
-    const weight = c => SUPPORT_DIFFICULTY[c.difficulty]?.weight ?? 0.5;
-    const totalWeight = Math.round(filtered.reduce((s, c) => s + weight(c), 0) * 100) / 100;
+    const totalWeight = Math.round(filtered.reduce((s, c) => s + (c.verified_by ? coef(c) : 0), 0) * 100) / 100;
     const byChannel = Object.fromEntries(Object.keys(SUPPORT_CHANNELS).map(k => [k, filtered.filter(c => c.channel === k).length]));
     return { total: filtered.length, totalWeight, byChannel };
-  }, [filtered]);
+  }, [filtered, catMap]);
 
   return (<div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
     <div style={{ display: "flex", gap: 8, background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 8 }}>
@@ -150,7 +161,7 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
 
     <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4,1fr)", gap: 10 }}>
       <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 14 }}><div style={{ fontSize: 11, color: "#6b7280" }}>Số trường hợp</div><div style={{ fontSize: 22, fontWeight: 700, color: "#059669" }}>{stats.total}</div></div>
-      <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 14 }}><div style={{ fontSize: 11, color: "#6b7280" }}>Quy đổi việc</div><div style={{ fontSize: 22, fontWeight: 700, color: "#4338ca" }}>{stats.totalWeight}</div></div>
+      <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 14 }}><div style={{ fontSize: 11, color: "#6b7280" }}>Khối lượng đã xác nhận</div><div style={{ fontSize: 22, fontWeight: 700, color: "#4338ca" }}>{stats.totalWeight}</div></div>
       {catChannels.map(k => (
         <div key={k} style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 14 }}><div style={{ fontSize: 11, color: "#6b7280" }}>{SUPPORT_CHANNELS[k]?.icon} {SUPPORT_CHANNELS[k]?.label}</div><div style={{ fontSize: 22, fontWeight: 700, color: "#1d4ed8" }}>{stats.byChannel[k]}</div></div>
       ))}
@@ -182,13 +193,15 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 5, alignItems: "center" }}>
                   <span style={{ background: DEPT_COLOR[emp?.dept] + "22", color: DEPT_COLOR[emp?.dept], fontSize: 11, padding: "2px 7px", borderRadius: 8 }}>{emp?.name || "–"}</span>
                   {parseJSON(c.collab_eids, []).length > 0 && <span style={{ background: "#f5f3ff", color: "#7c3aed", fontSize: 11, padding: "2px 7px", borderRadius: 8 }}>🤝 {parseJSON(c.collab_eids, []).map(id => getEmp(id)?.name).filter(Boolean).join(", ")}</span>}
-                  <span style={{ background: SUPPORT_DIFFICULTY[c.difficulty]?.icon ? "#f1f5f9" : "transparent", fontSize: 11, padding: "2px 7px", borderRadius: 8, color: "#475569" }}>{SUPPORT_DIFFICULTY[c.difficulty]?.icon} {SUPPORT_DIFFICULTY[c.difficulty]?.label} ({SUPPORT_DIFFICULTY[c.difficulty]?.weight} việc)</span>
+                  {coef(c) > 0
+                    ? <span title={catMap.get(c.catalog_code)?.name} style={{ background: "#eef2ff", fontSize: 11, padding: "2px 7px", borderRadius: 8, color: "#4338ca" }}>📚 {c.catalog_code} · hệ số {coef(c)}</span>
+                    : <span style={{ background: "#fffbeb", fontSize: 11, padding: "2px 7px", borderRadius: 8, color: "#92400e" }}>📚 Chưa gắn sản phẩm KPI</span>}
                   <span style={{ fontSize: 11, color: "#9ca3af" }}>📅 {fmtDate(c.created)}</span>
                   {c.verified_by ? (
                     <span title={`Xác nhận bởi ${c.verified_by} ngày ${c.verified_at}`} style={{ background: "#ecfdf5", color: "#059669", fontSize: 11, padding: "2px 7px", borderRadius: 8, border: "1px solid #a7f3d0" }}>✔️ Đã xác nhận</span>
-                  ) : canManage && !showTrash ? (
+                  ) : canVerify(c) && !showTrash ? (
                     <button onClick={() => verifyCase(c)} style={{ background: "#fffbeb", color: "#92400e", border: "1px solid #fde68a", fontSize: 11, padding: "2px 7px", borderRadius: 8, cursor: "pointer" }}>⏳ Xác nhận</button>
-                  ) : null}
+                  ) : <span title="Lãnh đạo phòng xác nhận thì mới được tính điểm" style={{ fontSize: 11, color: "#92400e" }}>⏳ Chờ xác nhận</span>}
                 </div>
               </div>
               {showTrash ? (
@@ -245,13 +258,7 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
               {formEmployees.filter(e => e.id !== form.eid).length === 0 && <span style={{ fontSize: 12, color: "#9ca3af" }}>Không có nhân viên khác trong phạm vi phòng ban</span>}
             </div>
           </div>
-          <div><label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 4 }}>Độ khó</label>
-            <div style={{ display: "flex", gap: 8 }}>
-              {Object.entries(SUPPORT_DIFFICULTY).map(([k, v]) => (
-                <button key={k} onClick={() => setForm(f => ({ ...f, difficulty: k }))} style={{ flex: 1, padding: "8px 6px", border: "2px solid " + (form.difficulty === k ? "#059669" : "#e5e7eb"), borderRadius: 8, background: form.difficulty === k ? "#f0fdf4" : "#fff", cursor: "pointer", fontSize: 12.5 }}>{v.icon} {v.label}<div style={{ fontSize: 10, color: "#9ca3af" }}>{v.weight} việc</div></button>
-              ))}
-            </div>
-          </div>
+          <CatalogPicker items={catalog} dept={getEmp(form.eid)?.dept} value={form.catalog_code} inp={inp} onPick={it => setForm(f => ({ ...f, catalog_code: it?.code || null }))} />
           <div><label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 4 }}>Ngày xử lý</label><ViDate value={form.created} onChange={e => setForm(f => ({ ...f, created: e.target.value }))} style={inp} /></div>
           <div>
             <label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 6 }}>📎 File kết quả xử lý (ảnh chụp, log, tài liệu...)</label>
@@ -264,7 +271,8 @@ export default function SupportCases({ currentUser, employees, getEmp, isMobile,
         </div>
         <div style={{ padding: "0 18px 18px", display: "flex", gap: 10 }}>
           <button onClick={() => setForm(null)} style={{ flex: 1, padding: "9px", border: "1px solid #d1d5db", borderRadius: 8, background: "#f9fafb", cursor: "pointer", fontSize: 13 }}>Hủy</button>
-          <button disabled={saving} onClick={saveCase} style={{ flex: 2, padding: "9px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>{saving ? "Đang lưu…" : form.id ? "Cập nhật" : "Lưu"}</button>
+          <button disabled={saving} onClick={() => saveCase()} style={{ flex: 2, padding: "9px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>{saving ? "Đang lưu…" : form.id ? "Cập nhật" : "Lưu"}</button>
+          {canVerify(form) && <button disabled={saving} onClick={() => saveCase(true)} style={{ flex: 2, padding: "9px", background: "#4f46e5", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Lưu & xác nhận</button>}
         </div>
       </div>
     </div>)}

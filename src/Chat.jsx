@@ -35,11 +35,16 @@ export default function Chat({ currentUser, users, isMobile, inp, showToast }) {
     // Cờ hủy: nếu người dùng chuyển kênh khác trước khi fetch này xong, bỏ kết quả cũ để không ghi đè
     // tin nhắn của kênh đang mở bằng dữ liệu kênh trước đó (chuyển kênh nhanh → hiển thị nhầm).
     let cancelled = false;
-    (async () => {
-      const { data } = await supabase.from("chat_messages").select("*").eq("channel_id", activeId).order("created_at", { ascending: true }).limit(200);
-      if (!cancelled) setMessages(data || []);
-    })();
-    return () => { cancelled = true; };
+    // Lấy tin MỚI NHẤT theo mã (mã chứa thời điểm gửi; cột created_at là chữ "giờ ngày/tháng" nên sắp xếp sẽ sai).
+    const load = async n => {
+      const { data } = await supabase.from("chat_messages").select("*").eq("channel_id", activeId).order("id", { ascending: false }).limit(n);
+      if (cancelled || !data) return;
+      setMessages(p => { const old = p.filter(m => m.channel_id === activeId), have = new Set(old.map(m => m.id)), add = data.filter(m => !have.has(m.id)); return !add.length && old.length === p.length ? p : [...old, ...add].sort((a, b) => (a.id < b.id ? -1 : 1)); });
+    };
+    load(200);
+    // Máy chủ nội bộ không có kênh thời gian thực → hỏi tin mới mỗi 5 giây khi đang mở trang
+    const iv = setInterval(() => { if (!document.hidden) load(30); }, 5000);
+    return () => { cancelled = true; clearInterval(iv); };
   }, [activeId]);
 
   // Realtime: tin nhắn mới trong kênh đang mở tự động hiện ra, không cần tải lại trang

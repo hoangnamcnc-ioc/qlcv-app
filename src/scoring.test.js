@@ -12,7 +12,7 @@ const one = { ...pure, minResolved: 1 };
 
 test("sumW cộng trọng số & làm tròn", () => {
   assert.equal(sumW([]), 0);
-  assert.equal(sumW([{ weight: 2.5 }, { weight: 0.25 }, {}]), 3.75);
+  assert.equal(sumW([{ weight: 2.5 }, { weight: 0.25 }, {}]), 2.75); // không có hệ số = 0
 });
 
 test("rỗng → 0 điểm, chưa đủ ĐK", () => {
