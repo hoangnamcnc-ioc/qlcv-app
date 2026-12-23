@@ -2,7 +2,7 @@ import { useState } from "react";
 import { supabase } from "../supabase";
 import { askConfirm } from "../dialog";
 
-const ROLE_RANK = { "Trưởng phòng": 0, "TP. HCTH": 0, "Phó trưởng phòng": 1, "Phó phòng": 1, "Chuyên viên": 2, "Nhân viên": 3 };
+const ROLE_RANK = { "Trưởng phòng": 0, "TP. HCTH": 0, "Phó trưởng phòng": 1, "Phó phòng": 1, "PT Kế toán": 1.5, "Chuyên viên": 2, "Nhân viên": 3, "Văn thư": 4, "Bảo vệ": 5 };
 
 // CRUD nhân viên + form thêm/sửa + sắp xếp danh sách theo phòng ban.
 export default function useEmployees({ employees, setEmployees, showToast, setSaving }) {

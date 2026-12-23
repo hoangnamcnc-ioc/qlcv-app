@@ -19,7 +19,7 @@ function applyDepartments(list) {
 applyDepartments(DEFAULT_DEPARTMENTS); // mặc định để app chạy được ngay cả khi chưa nạp CSDL
 export function setDepartments(list) { if (Array.isArray(list) && list.length) applyDepartments([...list].sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0))); }
 export const deptLabel = code => DEPT_NAME[code] || code; // tên hiển thị của 1 phòng/ban
-export const ROLES_EMP = ["Giám đốc","Phó Giám đốc","Trưởng phòng","Phó trưởng phòng","Chuyên viên","Nhân viên"];
+export const ROLES_EMP = ["Giám đốc","Phó Giám đốc","Trưởng phòng","Phó trưởng phòng","Chuyên viên","Nhân viên","PT Kế toán","Văn thư","Bảo vệ"];
 // Chức vụ LÃNH ĐẠO (Ban Giám đốc) — ẨN khỏi mọi bảng xếp hạng/điểm KPI (không chấm như nhân viên/điều hành).
 export const EXEC_ROLES = ["Giám đốc","Phó Giám đốc"];
 // Mốc BẮT ĐẦU tính xếp loại/đánh giá chính thức: từ tháng 7/2026. Các tháng trước (T6/2026 là tháng thử nghiệm)
