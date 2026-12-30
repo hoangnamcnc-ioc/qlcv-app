@@ -387,7 +387,7 @@ export const GUIDE_SECTIONS = [
       { note: "Vì sao cột \"Tổng\" ở bảng Hiệu suất nhân viên KHÔNG khớp với cột \"Quy đổi\" ở bảng Tổng hợp điều hành? Vì (1) hai bảng có thể đang xem kỳ khác nhau (bảng điều hành có ô 📅 Kỳ riêng); (2) bảng nhân viên còn cộng thêm Hỗ trợ ND/Xử lý lỗi TTDL và dự án ngân sách; (3) quan trọng nhất — một nhiệm vụ được tính cho CẢ người chủ trì lẫn người phối hợp (phối hợp = 1/2 hệ số), nên cộng dồn theo người sẽ luôn lớn hơn tổng theo nhiệm vụ. Đây là cố ý để ghi nhận công phối hợp, không phải sai số." },
       { p: "Xuất báo cáo ra PDF (để in) hoặc CSV (Excel)." },
       { h: "🧪 Điểm theo giờ (chạy thử) — Trưởng/Phó phòng xem phòng mình, BGĐ/Admin xem tất cả" },
-      { p: "Đặt điểm hiện hành cạnh điểm có tính giờ làm: phần điểm nhiệm vụ nhân với tỷ lệ giờ hoàn thành ÷ giờ chuẩn. Đổi được mốc đủ giờ để so sánh, xuất được CSV. Bảng này không ghi vào sổ điểm và không đổi xếp loại." },
+      { p: "Đặt điểm hiện hành cạnh điểm có tính giờ làm. Mốc đủ giờ là 126 giờ/tháng (80% định mức). Nhân viên thiếu giờ vì không được giao đủ việc thì không bị trừ, phần thiếu tính cho Trưởng phòng. Việc kéo dài nhiều tháng được chia giờ cho từng tháng. Mục Cách tính trên bảng ghi rõ từng vai trò. Đổi được mốc đủ giờ để so sánh, xuất được CSV. Bảng này không ghi vào sổ điểm và không đổi xếp loại." },
       { h: "📑 Xếp loại (chốt sổ điểm) — mọi vai trò xem được; riêng nút Chốt sổ chỉ BGĐ/Admin" },
       { p: "Điểm hiệu suất được \"chốt sổ\" cố định vào đầu mỗi tháng cho tháng vừa kết thúc (tự động khi BGĐ/Admin đăng nhập nếu lãnh đạo Trung tâm đã chấm đủ tiêu chí chung và không còn việc chờ duyệt; nếu chưa đủ thì BGĐ/Admin chốt thủ công). Điểm đã chốt KHÔNG thay đổi khi dữ liệu cũ bị sửa — dùng làm căn cứ bình xét." },
       { ul: [

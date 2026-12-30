@@ -562,7 +562,7 @@ export default function App() {
     execDeptSummary, execMonth, setExecMonth, execYear, setExecYear, staffingAdvice, empProfile, managerBoard, managerLeaderboard, repTasks, repStats, repStatsPrev, repDeptData, repEmpData, repNoWork, repMonthTrend, leaderboard,
     lateReasonStats, overloadedEmps, myTrend, myTasks, myWorkList, myWorkloadCompare, myDoneList, atRiskTasks, weeklyDigest, watchList, dataHealth,
     empReliability, execNarrative, lateInsights,
-    calcMonthPerf, managerPerf, monthLoadInfo, loadInfo, hoursInfo,
+    calcMonthPerf, managerPerf, trialData, monthLoadInfo, loadInfo, hoursInfo,
   } = useReports({ computed, computedGlobal, employees, currentUser, overloadThreshold, projects: projectsForScoring, supportCases: supportCasesForScoring, otherTasks, holidays, kpiVersions, kpiKey, kpiCommon, kpiCatalog });
 
   // ── Chốt sổ điểm tháng: lưu snapshot cố định điểm hiệu suất vào monthly_scores để điểm quá khứ
@@ -1191,7 +1191,7 @@ export default function App() {
           {/* REPORTS */}
           {view==="reports"&&(
             <Reports
-              trial={isLeaderUser(currentUser?.role)?{employees,managerRoles:MANAGER_EMP_ROLES,calcMonthPerf,managerPerf}:null}
+              trial={isLeaderUser(currentUser?.role)?{employees,users,managerRoles:MANAGER_EMP_ROLES,calcMonthPerf,managerPerf,trialData}:null}
               leftEids={(employees||[]).filter(e=>e.left_at).map(e=>e.id)}
               empNow={Object.fromEntries((employees||[]).map(e=>[e.id,{name:e.name,dept:e.dept,isMgr:MANAGER_EMP_ROLES.includes(e.role)}]))}
               isMobile={isMobile} inp={inp}

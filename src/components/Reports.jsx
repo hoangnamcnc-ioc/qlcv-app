@@ -39,7 +39,7 @@ export default function Reports({ trial, hoursInfo, kpiLeave, kpiGlobal, leftEid
       </div>
 
       {repTab === "grading" && canExec && <GradingTab key={`${GRADING_START.year}-${GRADING_START.month}-${GRADE_MINS.excellent}-${GRADE_MINS.good}-${GRADE_MINS.pass}`} isMobile={isMobile} inp={inp} monthlyScores={monthlyScores} hoursInfo={hoursInfo} kpiLeave={kpiLeave} kpiGlobal={kpiGlobal} leftEids={leftEids} empNow={empNow} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} />}
-      {repTab === "hours" && trial && <HoursTrial {...trial} currentUser={currentUser} hoursInfo={hoursInfo} annualHours={kpiGlobal?.annualHours || 1888} leave={kpiLeave} month={repMonth} setMonth={setRepMonth} year={repYear} setYear={setRepYear} inp={inp} />}
+      {repTab === "hours" && trial && <HoursTrial {...trial} currentUser={currentUser} approverOf={approverOf} annualHours={kpiGlobal?.annualHours || 1888} leave={kpiLeave} month={repMonth} setMonth={setRepMonth} year={repYear} setYear={setRepYear} inp={inp} />}
       {repTab === "exec" && canExec && <ExecTab isMobile={isMobile} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} overloadThreshold={overloadThreshold} approverOf={approverOf} hideApprovers={hideApprovers} />}
       {repTab === "kq_nv" && canExec && <TaskResultReportTab inp={inp} computed={computed} getEmp={getEmp} currentUser={currentUser} />}
       {repTab === "catalog" && <CatalogTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} />}
