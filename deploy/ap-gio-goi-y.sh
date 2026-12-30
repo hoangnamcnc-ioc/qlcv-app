@@ -4,6 +4,7 @@
 #   Áp vào danh mục:           thêm  --ap        Trả lại giá trị cũ:  thêm  --tra-lai
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")/db" && pwd); DB=qlcv-db; MODE="${1:-}"
+cd "$DIR/.."   # tài khoản qlcv không vào được thư mục riêng của người gọi sudo, nếu không đổi chỗ thì bước sao lưu báo lỗi
 [ "$(id -u)" = 0 ] || { echo "Cần chạy bằng root: sudo bash $0"; exit 1; }
 case "$MODE" in ""|--ap|--tra-lai) ;; *) echo "Tùy chọn không hợp lệ: $MODE"; exit 1;; esac
 chay() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -1 -P pager=off; }
