@@ -3,8 +3,15 @@
 __DOMAIN__ {
 	encode zstd gzip
 
+	# Hàm đăng nhập/quản trị: qua máy chủ API để giới hạn số lần thử mật khẩu
+	handle /rest/v1/rpc/* {
+		reverse_proxy 127.0.0.1:3001
+	}
+
 	# Dữ liệu: PostgREST (cắt tiền tố /rest/v1 vì PostgREST phục vụ ở gốc)
 	handle_path /rest/v1/* {
+		@rpc path_regexp (?i)rpc
+		respond @rpc 403
 		reverse_proxy 127.0.0.1:3000
 	}
 

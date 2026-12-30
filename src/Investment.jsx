@@ -3,10 +3,11 @@ import { supabase } from "./supabase";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { getPreviewUrl, fmtDate } from "./helpers";
 import { ViDate } from "./components/ViDate";
-import { askConfirm } from "./dialog";
+import { askConfirm, askPrompt } from "./dialog";
 import { CatalogPicker, StepKpiFields } from "./components/KpiCatalog";
 import { canJudge, isTop } from "./approvalRules";
 import { writeTolerant, saveSteps } from "./dbTolerant";
+import { rejectedStep, isOwnStepLocked, isStepScored, hasScoredStep, hasOverdueStep, stepStatus } from "./stepTasks";
 
 const DEPTS = ["HCTH","QL-KTDL","HT-NTS"];
 const DEPT_COLOR = {"HCTH":"#6366f1","QL-KTDL":"#0ea5e9","HT-NTS":"#10b981"};
@@ -18,7 +19,7 @@ const parseJSON=(v,d=[])=>{try{return JSON.parse(v||JSON.stringify(d));}catch{re
 
 // ───── ĐẦU TƯ: Quy trình & trạng thái ─────
 const INV_STEP_STATUS = {pending:{label:"Chưa làm",bg:"#f1f5f9",col:"#64748b"},doing:{label:"Đang làm",bg:"#dbeafe",col:"#1d4ed8"},pending_approval:{label:"Chờ duyệt",bg:"#fef3c7",col:"#92400e"},done:{label:"Hoàn thành (đã đánh giá)",bg:"#dcfce7",col:"#15803d"},skipped:{label:"Bỏ qua",bg:"#f3f4f6",col:"#9ca3af"}};
-const STEP_QUALITY = {1:{label:"Đạt",bg:"#f0fdf4",col:"#15803d",star:"★"},2:{label:"Tốt",bg:"#eff6ff",col:"#1d4ed8",star:"★★"},3:{label:"Xuất sắc",bg:"#fef9c3",col:"#92400e",star:"★★★"}};
+const STEP_QUALITY = {1:{label:"Trung bình",bg:"#e0e7ff",col:"#4338ca",star:"★"},2:{label:"Tốt",bg:"#eff6ff",col:"#1d4ed8",star:"★★"},3:{label:"Xuất sắc",bg:"#fef9c3",col:"#92400e",star:"★★★"}};
 const PROJ_QUALITY_LABELS = ["","Kém","Trung bình","Đạt","Tốt","Xuất sắc"];
 const isStepOverdue=s=>{if(!s.end||s.status==="done"||s.status==="skipped")return false;const d=new Date(s.end);d.setHours(0,0,0,0);return d<today;};
 const countOverdueSteps=stepsArr=>(stepsArr||[]).filter(isStepOverdue).length;
@@ -49,7 +50,7 @@ const INV_TEMPLATES = {
 };
 const fmtMoney=n=>{const v=Number(n)||0;return v.toLocaleString("vi-VN")+" đ";};
 
-function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,isMobile,onEdit,onDelete,onUpdateSteps,onUpdateProject,onSaveQuality,uploadFiles,uploadingFiles,inp,currentUser,showToast,onProposeExt,onApproveExt,onRejectExt}){
+function ProjectDetail({holidays,catalog,proj,onClose,canManage,getEmp,employees,users,isMobile,onEdit,onDelete,onUpdateSteps,onUpdateProject,onSaveQuality,uploadFiles,uploadingFiles,inp,currentUser,showToast,onProposeExt,onApproveExt,onRejectExt}){
   const steps=parseJSON(proj.steps,[]);
   const [editStep,setEditStep]=React.useState(null);
   const [stepDraft,setStepDraft]=React.useState(null);
@@ -79,7 +80,7 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
   const prevCleared=idx=>steps.slice(0,idx).every(s=>s.status==="done"||s.status==="skipped"); // bước tuần tự
   const canManageProject=isBGD||isProjLead; // quyền quản lý dự án (dùng cho nút Kết thúc/Khôi phục, kể cả khi đã khóa)
   const canEditProject=canManageProject&&!locked; // Sửa dự án + thêm bước (bị khóa khi đã kết thúc)
-  const canDeleteProject=isCreator&&!locked; // Chỉ người tạo được xóa
+  const canDeleteProject=isCreator&&!locked&&(isBGD||!hasScoredStep(steps,"end",today)); // Chỉ người tạo được xóa; đã có bước vào điểm KPI thì phải là BGĐ
   const canEditStep=(s)=>!locked&&(isBGD||isProjLead||(myEid&&s.lead_eid===myEid)); // Sửa bước: BGĐ, PT chính, hoặc chủ trì bước đó
   // Duyệt hoàn thành bước: chỉ BGĐ hoặc Trưởng/Phó phòng đúng đơn vị của dự án — không phải người chủ trì tự duyệt
   const myDept=getEmp(myEid)?.dept;
@@ -132,7 +133,16 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
     }
     onUpdateSteps(proj,steps.map((s,i)=>i===idx?{...s,status}:s));
   };
-  const rejectStepRequest=async(idx)=>{const ns=steps.map((s,i)=>i===idx?{...s,status:"doing"}:s);if(!await onUpdateSteps(proj,ns))return;};
+  const rejectStepRequest=async(idx)=>{
+    const reason=await askPrompt("Trả lại bước này để làm lại?\n\n• Người chủ trì bị trừ điểm chất lượng KPI cho mỗi lần làm lại.\n• Hạn được cộng bù thời gian chờ duyệt.\n\nLý do trả lại (bắt buộc, ít nhất 5 ký tự):","",{okText:"Trả lại"});
+    if(reason===null)return;
+    if(reason.trim().length<5){showToast&&showToast("Chưa trả lại: cần nêu rõ lý do (ít nhất 5 ký tự)","error");return;}
+    await onUpdateSteps(proj,steps.map((s,i)=>i===idx?rejectedStep(s,"end",{reason:reason.trim(),by:currentUser.full_name,holidays}):s));
+  };
+  // Ngày kết thúc và người chủ trì của bước MÌNH đang chủ trì: chỉ đổi qua "Đề xuất gia hạn" hoặc BGĐ
+  const stepLocked=s=>isOwnStepLocked(s,"end",myEid,isBGD);
+  const canRemoveStep=idx=>isBGD||!isStepScored(steps,idx,"end",today,locked);
+  const canSkip=idx=>canApproveStep(steps[idx])||stepStatus(steps,idx,steps[idx].end,today,locked)!=="overdue";
   const [openComment,setOpenComment]=React.useState(null);
   const [cmtText,setCmtText]=React.useState("");
   const [cmtFiles,setCmtFiles]=React.useState([]);
@@ -141,6 +151,8 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
   const confirmStepDone=async(idx)=>{
     const q=stepQualityPopup;
     if(!q)return;
+    if(!q.quality){showToast&&showToast("Vui lòng chọn mức đánh giá","error");return;}
+    if(q.quality===1&&(q.note||"").trim().length<10){showToast&&showToast("Chấm Trung bình cần ghi rõ nhận xét (ít nhất 10 ký tự)","error");return;}
     const ns=steps.map((s,i)=>i===idx?{...s,status:"done",quality:q.quality,quality_note:q.note,quality_at:new Date().toLocaleDateString("vi-VN"),approved_by:currentUser.full_name,approved_at:new Date().toLocaleDateString("vi-VN")}:s);
     if(!await onUpdateSteps(proj,ns))return;
     setStepQualityPopup(null);
@@ -222,6 +234,7 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
                   {(s.collab_eids||[]).length>0&&<div style={{fontSize:13,color:"#15803d",marginTop:3}}>👥 TV phối hợp: {(s.collab_eids||[]).map(id=>getEmp(id)?.name).filter(Boolean).join(", ")}</div>}
                   {(s.start||s.end)&&<div style={{fontSize:13,color:"#6b7280",marginTop:3}}>📅 {fmtDate(s.start)||"?"} → {fmtDate(s.end)||"?"}</div>}
                   {s.note&&<div style={{fontSize:13,color:"#475569",marginTop:3,fontStyle:"italic"}}>{s.note}</div>}
+                  {s.reject_note&&s.status==="doing"&&<div style={{fontSize:12,color:"#991b1b",marginTop:3,background:"#fff5f5",padding:"4px 10px",borderRadius:6}}>↩ {s.rejected_by} trả lại ngày {s.rejected_at}: "{s.reject_note}"</div>}
                   {s.status==="pending_approval"&&s.requested_by&&<div style={{fontSize:12,color:"#92400e",marginTop:3,background:"#fffbeb",padding:"4px 10px",borderRadius:6}}>📨 {s.requested_by} yêu cầu duyệt · {s.requested_at}</div>}
                   {s.ext_proposed&&<div style={{fontSize:12,color:"#1d4ed8",marginTop:3,background:"#eff6ff",padding:"4px 10px",borderRadius:6}}>📅 {s.ext_requested_by} đề xuất gia hạn đến {fmtDate(s.ext_proposed)}{s.ext_reason?` — "${s.ext_reason}"`:""}</div>}
                   {s.status==="done"&&s.quality_note&&<div style={{fontSize:12,color:"#15803d",marginTop:3,background:"#f0fdf4",padding:"4px 10px",borderRadius:6}}>✅ Đánh giá: {s.quality_note}{s.approved_by&&<span style={{opacity:0.7}}> — duyệt bởi {s.approved_by} · {s.approved_at}</span>}</div>}
@@ -234,11 +247,11 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
                 </div>
               </div>
               <div style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap"}}>
-                {canEditStep(s)&&s.status!=="done"&&s.status!=="pending_approval"&&["pending","doing","skipped"].map(k=>{const v=INV_STEP_STATUS[k];const blocked=k==="doing"&&!prevCleared(idx);return(<button key={k} disabled={blocked} title={blocked?"Cần hoàn thành hoặc bỏ qua các bước trước đã":""} onClick={()=>setStepStatus(idx,k)} style={{padding:"3px 8px",border:"1px solid "+(s.status===k?v.col:"#e5e7eb"),borderRadius:6,background:s.status===k?v.bg:"#fff",color:s.status===k?v.col:"#9ca3af",cursor:blocked?"not-allowed":"pointer",opacity:blocked?0.45:1,fontSize:12.5,fontWeight:s.status===k?600:400}}>{v.label}</button>);})}
+                {canEditStep(s)&&s.status!=="done"&&s.status!=="pending_approval"&&["pending","doing","skipped"].map(k=>{const v=INV_STEP_STATUS[k];const late=k==="skipped"&&!canSkip(idx),blocked=late||(k==="doing"&&!prevCleared(idx));return(<button key={k} disabled={blocked} title={late?"Bước đã quá hạn: người duyệt mới được bỏ qua":blocked?"Cần hoàn thành hoặc bỏ qua các bước trước đã":""} onClick={()=>setStepStatus(idx,k)} style={{padding:"3px 8px",border:"1px solid "+(s.status===k?v.col:"#e5e7eb"),borderRadius:6,background:s.status===k?v.bg:"#fff",color:s.status===k?v.col:"#9ca3af",cursor:blocked?"not-allowed":"pointer",opacity:blocked?0.45:1,fontSize:12.5,fontWeight:s.status===k?600:400}}>{v.label}</button>);})}
                 {canEditStep(s)&&(s.status==="pending"||s.status==="doing")&&(prevCleared(idx)?<button onClick={()=>setStepStatus(idx,"done")} style={{padding:"3px 10px",border:"1px solid #fbbf24",borderRadius:6,background:"#fffbeb",color:"#92400e",cursor:"pointer",fontSize:12.5,fontWeight:600}}>📨 Yêu cầu hoàn thành</button>:<span style={{fontSize:11,color:"#9ca3af",alignSelf:"center",background:"#f8fafc",padding:"3px 8px",borderRadius:6}}>🔒 Chờ bước trước hoàn thành</span>)}
                 {s.status==="pending_approval"&&canApproveStep(s)&&<>
-                  <button onClick={()=>setStepQualityPopup({idx,quality:1,note:""})} style={{padding:"3px 10px",border:"1px solid #16a34a",borderRadius:6,background:"#f0fdf4",color:"#15803d",cursor:"pointer",fontSize:12.5,fontWeight:600}}>✅ Duyệt & đánh giá</button>
-                  <button onClick={()=>rejectStepRequest(idx)} style={{padding:"3px 10px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",color:"#dc2626",cursor:"pointer",fontSize:12.5}}>↩ Từ chối, làm lại</button>
+                  <button onClick={()=>setStepQualityPopup({idx,quality:0,note:""})} style={{padding:"3px 10px",border:"1px solid #16a34a",borderRadius:6,background:"#f0fdf4",color:"#15803d",cursor:"pointer",fontSize:12.5,fontWeight:600}}>✅ Duyệt & đánh giá</button>
+                  <button onClick={()=>rejectStepRequest(idx)} style={{padding:"3px 10px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",color:"#dc2626",cursor:"pointer",fontSize:12.5}}>↩ Trả lại làm lại</button>
                 </>}
                 {canProposeStepExt(s)&&<button onClick={()=>openStepExtRequest(idx)} style={{padding:"3px 8px",border:"1px solid #93c5fd",borderRadius:6,background:"#eff6ff",cursor:"pointer",fontSize:12.5,color:"#1d4ed8"}}>📅 Đề xuất gia hạn</button>}
                 {s.ext_proposed&&canApproveStep(s)&&<>
@@ -247,7 +260,7 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
                 </>}
                 {canEditStep(s)&&(s.status!=="done"||canApproveStep(s))&&<button onClick={()=>openEditStep(s,idx)} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:6,background:"#f9fafb",cursor:"pointer",fontSize:12.5,marginLeft:"auto"}}>✏️ Sửa</button>}
                 {canEditProject&&<button onClick={()=>insertStepAfter(idx)} style={{padding:"3px 8px",border:"1px solid #93c5fd",borderRadius:6,background:"#eff6ff",cursor:"pointer",fontSize:12.5,color:"#1d4ed8"}}>⤵ Chèn dưới</button>}
-                {canEditProject&&<button onClick={()=>deleteStep(idx)} style={{padding:"3px 8px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",cursor:"pointer",fontSize:11,color:"#dc2626"}}>🗑️</button>}
+                {canEditProject&&canRemoveStep(idx)&&<button onClick={()=>deleteStep(idx)} style={{padding:"3px 8px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",cursor:"pointer",fontSize:11,color:"#dc2626"}}>🗑️</button>}
               </div>
               <div style={{marginTop:8,borderTop:"1px solid #f3f4f6",paddingTop:8}}>
                 <button onClick={()=>{setOpenComment(openComment===idx?null:idx);setCmtText("");setCmtFiles([]);}} style={{background:"none",border:"none",cursor:"pointer",fontSize:13,color:"#4f46e5",padding:0,display:"flex",alignItems:"center",gap:4}}>💬 Trao đổi{(s.comments||[]).length>0&&<span style={{background:"#eef2ff",color:"#4338ca",fontSize:10,padding:"1px 7px",borderRadius:10,fontWeight:600}}>{(s.comments||[]).length}</span>}{openComment===idx?" ▲":" ▼"}</button>
@@ -295,7 +308,7 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
           {canEditProject&&<button onClick={onEdit} style={{padding:"8px 16px",border:"1px solid #d1d5db",borderRadius:8,background:"#f9fafb",cursor:"pointer",fontSize:13}}>✏️ Sửa dự án</button>}
           {canManageProject&&(locked
             ?<button onClick={()=>onUpdateProject(proj,{locked:false})} style={{padding:"8px 16px",border:"1px solid #16a34a",borderRadius:8,background:"#f0fdf4",color:"#15803d",cursor:"pointer",fontSize:13,fontWeight:600}}>🔓 Khôi phục dự án</button>
-            :<button onClick={async ()=>{if(await askConfirm("Kết thúc dự án? Toàn bộ sẽ bị khóa cho tới khi Khôi phục."))onUpdateProject(proj,{locked:true});}} style={{padding:"8px 16px",border:"1px solid #4f46e5",borderRadius:8,background:"#eef2ff",color:"#4338ca",cursor:"pointer",fontSize:13,fontWeight:600}}>🔒 Kết thúc dự án</button>)}
+            :<button onClick={async ()=>{if(!isBGD&&hasOverdueStep(steps,"end",today)){showToast&&showToast("Còn bước quá hạn: chỉ Ban Giám đốc được kết thúc","error");return;}if(await askConfirm("Kết thúc dự án? Toàn bộ sẽ bị khóa cho tới khi Khôi phục."))onUpdateProject(proj,{locked:true});}} style={{padding:"8px 16px",border:"1px solid #4f46e5",borderRadius:8,background:"#eef2ff",color:"#4338ca",cursor:"pointer",fontSize:13,fontWeight:600}}>🔒 Kết thúc dự án</button>)}
         </div>
         {canDeleteProject?<button onClick={onDelete} style={{padding:"8px 16px",border:"1px solid #fca5a5",borderRadius:8,background:"#fff0f0",cursor:"pointer",fontSize:13,color:"#dc2626"}}>🗑️ Xóa dự án</button>:<span/>}
       </div>}
@@ -315,7 +328,7 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
             </div>
           </div>
           <div>
-            <label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Ghi chú kết quả (không bắt buộc)</label>
+            <label style={{fontSize:12,color:"#6b7280",display:"block",marginBottom:4}}>Nhận xét {stepQualityPopup.quality===1?"(bắt buộc khi chấm Trung bình)":"(không bắt buộc)"}</label>
             <input value={stepQualityPopup.note} onChange={e=>setStepQualityPopup(p=>({...p,note:e.target.value}))} placeholder="VD: Hồ sơ đầy đủ, đúng mẫu..." style={{width:"100%",padding:"8px 10px",border:"1px solid #d1d5db",borderRadius:8,fontSize:13,boxSizing:"border-box"}}/>
           </div>
         </div>
@@ -401,18 +414,18 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
         <div style={{padding:18,display:"flex",flexDirection:"column",gap:10}}>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Giai đoạn</label><input value={stepDraft.phase||""} onChange={e=>setStepDraft(d=>({...d,phase:e.target.value}))} style={inp}/></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Nội dung công việc</label><textarea value={stepDraft.content||""} onChange={e=>setStepDraft(d=>({...d,content:e.target.value}))} rows={2} style={{...inp,resize:"vertical"}}/></div>
-          {isTop(currentUser)||stepDraft.lead_eid!==myEid?<StepKpiFields items={catalog} dept={getEmp(stepDraft.lead_eid)?.dept||proj.dept} draft={stepDraft} patch={pt=>setStepDraft(d=>({...d,...pt}))} inp={inp}/>:<div style={{fontSize:12,color:"#92400e"}}>📚 Sản phẩm KPI: {stepDraft.catalog_code||"chưa gắn"} (cấp trên mới được gắn/đổi cho bước bạn chủ trì)</div>}
+          {isTop(currentUser)||(stepDraft.lead_eid!==myEid&&steps[editStep]?.lead_eid!==myEid)?<StepKpiFields items={catalog} dept={getEmp(stepDraft.lead_eid)?.dept||proj.dept} draft={stepDraft} patch={pt=>setStepDraft(d=>({...d,...pt}))} inp={inp}/>:<div style={{fontSize:12,color:"#92400e"}}>📚 Sản phẩm KPI: {stepDraft.catalog_code||"chưa gắn"} (cấp trên mới được gắn/đổi cho bước bạn chủ trì)</div>}
           <div><label style={{fontSize:11,color:"#92400e",display:"block",marginBottom:3}}>📌 Điều kiện áp dụng</label><textarea value={stepDraft.condition||""} onChange={e=>setStepDraft(d=>({...d,condition:e.target.value}))} rows={2} style={{...inp,resize:"vertical"}}/></div>
           <div><label style={{fontSize:11,color:"#0369a1",display:"block",marginBottom:3}}>📄 Sản phẩm/hồ sơ đầu ra</label><textarea value={stepDraft.output||""} onChange={e=>setStepDraft(d=>({...d,output:e.target.value}))} rows={2} style={{...inp,resize:"vertical"}}/></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>🤝 Phối hợp (đơn vị, gõ tự do)</label><input value={stepDraft.collab||""} onChange={e=>setStepDraft(d=>({...d,collab:e.target.value}))} style={inp}/></div>
           <div><label style={{fontSize:11,color:"#7c3aed",display:"block",marginBottom:3}}>✍️ Cấp phê duyệt/ký</label><input value={stepDraft.approver||""} onChange={e=>setStepDraft(d=>({...d,approver:e.target.value}))} style={inp}/></div>
           <div><label style={{fontSize:11,color:"#b91c1c",display:"block",marginBottom:3}}>⚠️ Ghi chú kiểm soát</label><textarea value={stepDraft.ctrl||""} onChange={e=>setStepDraft(d=>({...d,ctrl:e.target.value}))} rows={2} style={{...inp,resize:"vertical"}}/></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Chủ trì / Đơn vị thực hiện (gõ tự do)</label><input value={stepDraft.lead||""} onChange={e=>setStepDraft(d=>({...d,lead:e.target.value}))} placeholder="VD: Chủ đầu tư, STC..." style={inp}/></div>
-          <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>👤 Người chủ trì (chọn nhân viên)</label><select value={stepDraft.lead_eid||""} onChange={e=>setStepDraft(d=>({...d,lead_eid:e.target.value}))} style={inp}><option value="">— Không gán —</option>{(employees||[]).map(e=><option key={e.id} value={e.id}>{e.name} ({e.dept})</option>)}</select></div>
+          <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>👤 Người chủ trì (chọn nhân viên)</label><select disabled={stepLocked(steps[editStep])} value={stepDraft.lead_eid||""} onChange={e=>setStepDraft(d=>({...d,lead_eid:e.target.value}))} style={inp}><option value="">— Không gán —</option>{(employees||[]).map(e=><option key={e.id} value={e.id}>{e.name} ({e.dept})</option>)}</select></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>🤝 Thành viên phối hợp (chọn nhiều)</label><div style={{display:"flex",flexWrap:"wrap",gap:6,maxHeight:110,overflowY:"auto",padding:"4px 0"}}>{(employees||[]).map(e=>{const sel=(stepDraft.collab_eids||[]).includes(e.id);const isLead=stepDraft.lead_eid===e.id;return(<button key={e.id} disabled={isLead} onClick={()=>{const c=stepDraft.collab_eids||[];const nc=sel?c.filter(x=>x!==e.id):[...c,e.id];setStepDraft(d=>({...d,collab_eids:nc}));}} style={{padding:"4px 10px",border:"1.5px solid "+(sel?"#16a34a":"#e5e7eb"),borderRadius:20,background:sel?"#dcfce7":"#fff",color:sel?"#15803d":"#6b7280",cursor:isLead?"default":"pointer",fontSize:11,fontWeight:sel?600:400,opacity:isLead?0.4:1}}>{sel&&"✓ "}{e.name}{isLead&&" (chủ trì)"}</button>);})}</div></div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
             <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Bắt đầu</label><ViDate value={stepDraft.start||""} onChange={e=>setStepDraft(d=>({...d,start:e.target.value}))} style={inp}/></div>
-            <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Kết thúc</label><ViDate value={stepDraft.end||""} onChange={e=>setStepDraft(d=>({...d,end:e.target.value}))} style={inp}/></div>
+            <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Kết thúc</label>{stepLocked(steps[editStep])?<div style={{fontSize:13}}><b>{fmtDate(steps[editStep].end)}</b><div style={{fontSize:11.5,color:"#92400e",marginTop:2}}>🔒 Bước do bạn chủ trì: dùng "📅 Đề xuất gia hạn" để đổi ngày.</div></div>:<ViDate value={stepDraft.end||""} onChange={e=>setStepDraft(d=>({...d,end:e.target.value}))} style={inp}/>}</div>
           </div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Ghi chú</label><input value={stepDraft.note||""} onChange={e=>setStepDraft(d=>({...d,note:e.target.value}))} style={inp}/></div>
           <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>📎 Văn bản đính kèm</label>
@@ -427,7 +440,7 @@ function ProjectDetail({catalog,proj,onClose,canManage,getEmp,employees,users,is
 }
 
 // ───── COMPONENT CHÍNH: Tab Đầu tư ─────
-export default function Investment({ catalog, currentUser, employees, users, getEmp, isMobile, inp, uploadFiles, uploadingFiles, showToast, headerSlot, onScoringChange, openProjectId, onProjectOpened }) {
+export default function Investment({ catalog, holidays, currentUser, employees, users, getEmp, isMobile, inp, uploadFiles, uploadingFiles, showToast, headerSlot, onScoringChange, openProjectId, onProjectOpened }) {
   const [projects,setProjects]=useState([]);
   const [projForm,setProjForm]=useState(null);
   const [projDetail,setProjDetail]=useState(null);
@@ -671,7 +684,7 @@ export default function Investment({ catalog, currentUser, employees, users, get
       </div>
     )}
 
-    {projDetail&&(<ProjectDetail catalog={catalog} proj={projDetail} onClose={()=>setProjDetail(null)} canManage={canManageInvest} getEmp={getEmp} employees={employees} users={users} isMobile={isMobile} onEdit={()=>{setProjForm({...projDetail,total_budget:projDetail.total_budget||0,spent:projDetail.spent||0,member_eids:projDetail.member_eids||"[]",leader_id:projDetail.leader_id||""});setProjDetail(null);}} onDelete={()=>deleteProject(projDetail.id)} onUpdateSteps={updateProjectSteps} onUpdateProject={updateProject} onSaveQuality={saveProjectQuality} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} inp={inp} currentUser={currentUser} showToast={showToast} onProposeExt={()=>openExtRequestModal(projDetail)} onApproveExt={()=>openExtApprove(projDetail)} onRejectExt={()=>openExtReject(projDetail)}/>)}
+    {projDetail&&(<ProjectDetail catalog={catalog} holidays={holidays} proj={projDetail} onClose={()=>setProjDetail(null)} canManage={canManageInvest} getEmp={getEmp} employees={employees} users={users} isMobile={isMobile} onEdit={()=>{setProjForm({...projDetail,total_budget:projDetail.total_budget||0,spent:projDetail.spent||0,member_eids:projDetail.member_eids||"[]",leader_id:projDetail.leader_id||""});setProjDetail(null);}} onDelete={()=>deleteProject(projDetail.id)} onUpdateSteps={updateProjectSteps} onUpdateProject={updateProject} onSaveQuality={saveProjectQuality} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} inp={inp} currentUser={currentUser} showToast={showToast} onProposeExt={()=>openExtRequestModal(projDetail)} onApproveExt={()=>openExtApprove(projDetail)} onRejectExt={()=>openExtReject(projDetail)}/>)}
 
     {showReport&&(<div onClick={()=>setShowReport(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:60,padding:isMobile?"12px 8px":16}}><div onClick={e=>e.stopPropagation()} style={{background:"#fff",borderRadius:14,width:"100%",maxWidth:920,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 12px 40px rgba(0,0,0,0.2)"}}>
       <div style={{padding:"16px 20px",borderBottom:"1px solid #e5e7eb",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,background:"#fff",zIndex:2}}><span style={{fontWeight:700,fontSize:16}}>📊 Báo cáo tiến độ Nhiệm vụ ngân sách</span><button onClick={()=>setShowReport(false)} style={{background:"none",border:"none",cursor:"pointer",fontSize:20,color:"#9ca3af"}}>✕</button></div>

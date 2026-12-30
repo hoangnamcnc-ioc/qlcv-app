@@ -1,3 +1,4 @@
+import { readToken } from "./session.js";
 // ── Ý 3 (Hướng B): DÙNG AI CHỈ ĐỂ HIỂU CÂU HỎI ──────────────────────────────────────────────────
 // TẮT mặc định. Chỉ bật khi có VITE_AI_PROXY_URL (địa chỉ 1 proxy máy chủ do cơ quan tự dựng, GIỮ API key
 // ở phía máy chủ — KHÔNG bao giờ để key trong mã giao diện). Nếu chưa cấu hình → parseWithAI() trả null,
@@ -13,6 +14,7 @@
 import { sanitizeDraft } from "./aiDraft";
 // Địa chỉ proxy AI: ưu tiên biến VITE_AI_PROXY_URL. Nếu chưa đặt thì BẢN CHÍNH THỨC (PROD) tự dùng "/api/ai-intent"
 // (hàm máy chủ có sẵn trong dự án, GIỮ API key phía Vercel). Muốn TẮT AI hoàn toàn: đặt VITE_AI_PROXY_URL=off.
+const authHeaders = () => { const t = readToken(); return { "Content-Type": "application/json", ...(t && PROXY_URL.startsWith("/") ? { Authorization: "Bearer " + t } : {}) }; }; // máy chủ nội bộ chỉ cho người đã đăng nhập dùng AI
 const _envProxy = import.meta.env.VITE_AI_PROXY_URL;
 const PROXY_URL = _envProxy === "off" ? "" : (_envProxy || (import.meta.env.PROD ? "/api/ai-intent" : ""));
 export const aiEnabled = !!PROXY_URL;
@@ -55,7 +57,7 @@ export async function parseWithAI(question, history, opts) {
     const hist = Array.isArray(history) ? history.filter(h => h && h.text).slice(-8).map(h => ({ role: h.role === "model" ? "model" : "user", text: String(h.text).slice(0, 2000) })) : [];
     const res = await fetch(PROXY_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders(),
       body: JSON.stringify({ question: question.slice(0, 14000), history: hist, mode: opts && opts.freeform ? "answer" : undefined }), // đủ cho cả bản báo cáo
       signal: ctrl.signal,
     });
@@ -78,7 +80,7 @@ async function callProxy(payload, timeoutMs = 25000) {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(PROXY_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: ctrl.signal });
+    const res = await fetch(PROXY_URL, { method: "POST", headers: authHeaders(), body: JSON.stringify(payload), signal: ctrl.signal });
     clearTimeout(timer);
     if (!res.ok) return null;
     return await res.json();

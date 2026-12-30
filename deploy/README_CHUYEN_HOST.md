@@ -69,7 +69,8 @@ ss -tlnp | grep -E '5432|3000|3001|8000'                                        
 - Docker bỏ qua tường lửa `ufw`: `docker-compose.yml` ràng cổng vào `127.0.0.1`; Caddy là cửa duy nhất ra Internet.
 - Đăng nhập SSH bằng khóa, tắt đăng nhập root bằng mật khẩu; `unattended-upgrades` đã cài để tự cập nhật bảo mật.
 - **Sao lưu ra ngoài máy chủ.**
-- **Khóa quyền ghi trong CSDL** (tùy chọn, nên bật sau khi chạy ổn): `sudo bash /opt/qlcv/app/deploy/db/khoa-quyen-ghi.sh`. Mặc định, ai lấy được khóa công khai trong trang web đều gọi thẳng CSDL được mà không cần đăng nhập. Bật rồi thì mọi thao tác phải có thẻ phiên cấp lúc đăng nhập, và các bảng nhạy cảm (Bảng KPI, sổ điểm, cấu hình, nhân viên) chỉ đúng vai trò mới ghi được. Tắt: thêm `--tat`. Lưu ý: tải tệp đính kèm chưa nằm trong phạm vi khóa này.
+- **Khóa quyền ghi trong CSDL** (tùy chọn, nên bật sau khi chạy ổn): `sudo bash /opt/qlcv/app/deploy/db/khoa-quyen-ghi.sh`. Mặc định, ai lấy được khóa công khai trong trang web đều gọi thẳng CSDL được mà không cần đăng nhập. Bật rồi thì mọi thao tác phải có thẻ phiên cấp lúc đăng nhập, và các bảng nhạy cảm (Bảng KPI, sổ điểm, cấu hình, nhân viên) chỉ đúng vai trò mới ghi được. Tắt: thêm `--tat`. Tải tệp lên luôn cần thẻ phiên; tệp đã tải thì ai có đúng đường dẫn vẫn mở được (tên tệp có mã băm, khó đoán).
+- **Mở thêm địa chỉ ra Internet**: `sudo bash /opt/qlcv/app/deploy/them-dia-chi.sh <IP công khai>` (đòi hỏi đã bật khóa quyền ghi). Địa chỉ nội bộ vẫn dùng được. Lệnh này cũng đưa các hàm đăng nhập qua bộ giới hạn: sai 5 lần/tài khoản hoặc 40 lần/địa chỉ mạng thì chờ 10 phút. Bộ phận mạng chỉ mở cổng 80, 443; không mở cổng 22.
 
 ## 4. Phụ lục — nếu sau này cần chuyển dữ liệu từ hệ thống Supabase cũ (tùy chọn)
 

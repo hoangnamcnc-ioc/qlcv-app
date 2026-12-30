@@ -75,7 +75,7 @@ export default function TaskList({
               <div onClick={() => { setModal(t); loadComments(t.id); }} style={{ padding: "10px 12px", cursor: "pointer" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6, gap: 8 }}>
                   <div style={{ fontWeight: 500, fontSize: 13, flex: 1, lineHeight: 1.4 }}>
-                    {t.template_id && "🔄 "}
+                    {t.template_id && !String(t.title).startsWith("🔄") && "🔄 "}
                     {myNewTaskIds.has(t.id) && <span style={{ background: "#dc2626", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, marginRight: 5, verticalAlign: "middle" }}>MỚI</span>}
                     {t.suspicious_completion && <span style={{ background: "#fff7ed", color: "#c2410c", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, marginRight: 5, verticalAlign: "middle", border: "1px solid #fed7aa" }}>🚨 ĐỘT NGỘT</span>}
                     {t.title}
@@ -110,7 +110,7 @@ export default function TaskList({
                 {!t.completed && !t.completion_requested && canRequestCompletion(t) && <button onClick={() => toggleDone(t)} style={{ flex: 1, padding: "5px 0", border: "1px solid #fbbf24", borderRadius: 6, background: "#fffbeb", cursor: "pointer", fontSize: 12, color: "#92400e", fontWeight: 600 }}>📨 YC hoàn thành</button>}
                 {t.completion_requested && canApprove(t) && (<>
                   <button onClick={() => openApproveModal(t)} style={{ flex: 1, padding: "5px 0", border: "1px solid #16a34a", borderRadius: 6, background: "#f0fdf4", cursor: "pointer", fontSize: 12, color: "#15803d", fontWeight: 600 }}>✅ Duyệt</button>
-                  <button onClick={() => rejectCompletionRequest(t)} style={{ flex: 1, padding: "5px 0", border: "1px solid #fca5a5", borderRadius: 6, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>↩ Từ chối</button>
+                  <button onClick={() => rejectCompletionRequest(t)} style={{ flex: 1, padding: "5px 0", border: "1px solid #fca5a5", borderRadius: 6, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>↩ Trả lại</button>
                 </>)}
                 {t.completion_requested && !canApprove(t) && (
                   (currentUser?.employee_id === t.eid || t.requested_by === currentUser?.full_name) ? (
@@ -160,20 +160,20 @@ export default function TaskList({
       ) : (
         <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, tableLayout: "fixed" }}>
-            <thead><tr style={{ background: "#f9fafb" }}>{[["Tiêu đề","24%"],["Phòng","8%"],["Nhân viên","12%"],["Tiến độ","10%"],["Hạn chót","10%"],["Đánh giá","10%"],["Trạng thái","12%"],["","14%"]].map(([h,w]) => <th key={h} style={{ padding: "9px 12px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}</th>)}</tr></thead>
+            <thead><tr style={{ background: "#f9fafb" }}>{[["Tiêu đề","20%"],["Phòng","8%"],["Nhân viên","14%"],["Tiến độ","11%"],["Hạn chót","11%"],["Đánh giá","10%"],["Trạng thái","13%"],["","13%"]].map(([h,w]) => <th key={h} style={{ padding: "9px 12px", textAlign: "left", fontSize: 11, fontWeight: 600, color: "#6b7280", borderBottom: "1px solid #e5e7eb", width: w }}>{h}</th>)}</tr></thead>
             <tbody>
               {filtered.length === 0 && <tr><td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#9ca3af" }}>Không có nhiệm vụ</td></tr>}
               {paged.map(t => (
                 <tr key={t.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
                   <td style={{ padding: "9px 12px" }}>
                     <div onClick={() => { setModal(t); loadComments(t.id); }} style={{ fontWeight: 500, cursor: "pointer", whiteSpace: "normal", wordBreak: "break-word" }} onMouseEnter={e => e.target.style.color = "#4f46e5"} onMouseLeave={e => e.target.style.color = "#111"}>
-                      {t.template_id && "🔄 "}{myNewTaskIds.has(t.id) && <span style={{ background: "#dc2626", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, marginRight: 5 }}>MỚI</span>}{t.title}
+                      {t.template_id && !String(t.title).startsWith("🔄") && "🔄 "}{myNewTaskIds.has(t.id) && <span style={{ background: "#dc2626", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, marginRight: 5 }}>MỚI</span>}{t.title}
                     </div>
                     {!(t.weight > 0) && <NoProduct />}
                   </td>
                   <td style={{ padding: "9px 12px" }}><span style={{ background: DEPT_COLOR[t.dept] + "22", color: DEPT_COLOR[t.dept], fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>{t.dept}</span></td>
                   <td style={{ padding: "9px 12px", color: "#6b7280", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{getEmp(t.eid)?.name || "–"}</div>
+                    <div style={{ overflowWrap: "anywhere" }}>{getEmp(t.eid)?.name || "–"}</div>
                     {(t.forwarded_by || t.created_by_name) && <div title="Người giao việc" style={{ fontSize: 10, color: "#9333ea", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>📤 {t.forwarded_by || t.created_by_name}</div>}
                     {canEditTask(t) && !t.completed && (t.viewed_at
                       ? <div title={`Đã xem lúc ${t.viewed_at}`} style={{ fontSize: 10, color: "#15803d", marginTop: 2 }}>👁️ Đã xem</div>
@@ -192,12 +192,12 @@ export default function TaskList({
                       </div>
                     ) : (
                       <div onClick={() => canUpdateProgress(t) && !t.completed && !t.completion_requested && setQuickProgress(t.id)} style={{ display: "flex", alignItems: "center", gap: 6, cursor: canUpdateProgress(t) && !t.completed && !t.completion_requested ? "pointer" : "default" }} title={t.completion_requested ? "Đang chờ duyệt" : canUpdateProgress(t) && !t.completed ? "Bấm để cập nhật tiến độ" : t.completed ? "Đã hoàn thành" : ""}>
-                        <div style={{ flex: 1, height: 6, background: "#e5e7eb", borderRadius: 6, overflow: "hidden", minWidth: 60 }}><div style={{ height: "100%", width: (t.progress || 0) + "%", background: t.progress === 100 ? "#16a34a" : t.progress >= 50 ? "#f59e0b" : "#6366f1", borderRadius: 6, transition: "width 0.3s" }} /></div>
+                        <div style={{ flex: 1, height: 6, background: "#e5e7eb", borderRadius: 6, overflow: "hidden", minWidth: 16 }}><div style={{ height: "100%", width: (t.progress || 0) + "%", background: t.progress === 100 ? "#16a34a" : t.progress >= 50 ? "#f59e0b" : "#6366f1", borderRadius: 6, transition: "width 0.3s" }} /></div>
                         <span style={{ fontSize: 11, color: canUpdateProgress(t) && !t.completed && !t.completion_requested ? "#4f46e5" : "#6b7280", flexShrink: 0, fontWeight: canUpdateProgress(t) && !t.completed && !t.completion_requested ? 600 : 400 }}>{t.progress || 0}%</span>
                       </div>
                     )}
                   </td>
-                  <td style={{ padding: "9px 12px", fontSize: 12, color: t.status === "overdue" ? "#b91c1c" : "#6b7280", fontWeight: t.status === "overdue" ? 600 : 400 }}>{fmtDate(t.deadline)}</td>
+                  <td style={{ padding: "9px 12px", fontSize: 12, whiteSpace: "nowrap", color: t.status === "overdue" ? "#b91c1c" : "#6b7280", fontWeight: t.status === "overdue" ? 600 : 400 }}>{fmtDate(t.deadline)}</td>
                   <td style={{ padding: "9px 12px", position: "relative" }}>
                     {quickRate === t.id ? (
                       <div style={{ position: "absolute", top: 4, left: 0, zIndex: 20, background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.12)", display: "flex", flexDirection: "column", gap: 6, whiteSpace: "nowrap" }}>
@@ -222,14 +222,14 @@ export default function TaskList({
                       </span>
                     )}
                   </td>
-                  <td style={{ padding: "9px 12px" }}><Chip s={t.status} /><div style={{ marginTop: 3 }}><PendingApprovalWarning t={t} /></div></td>
+                  <td style={{ padding: "9px 12px" }}><Chip s={t.status} wrap /><div style={{ marginTop: 3 }}><PendingApprovalWarning t={t} /></div></td>
                   <td style={{ padding: "9px 12px" }}>
                     <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
                       {t.completed && canEditTask(t) && <button onClick={() => toggleDone(t)} title="Bỏ hoàn thành" style={{ padding: "3px 6px", border: "1px solid #d1d5db", borderRadius: 5, background: "#f9fafb", cursor: "pointer", fontSize: 12, color: "#6b7280" }}>↩</button>}
                       {!t.completed && !t.completion_requested && canRequestCompletion(t) && <button onClick={() => toggleDone(t)} title="Yêu cầu hoàn thành" style={{ padding: "3px 6px", border: "1px solid #fbbf24", borderRadius: 5, background: "#fffbeb", cursor: "pointer", fontSize: 12, color: "#92400e" }}>📨</button>}
                       {t.completion_requested && canApprove(t) && (<>
                         <button onClick={() => openApproveModal(t)} title="Duyệt & đánh giá" style={{ padding: "3px 6px", border: "1px solid #16a34a", borderRadius: 5, background: "#f0fdf4", cursor: "pointer", fontSize: 12, color: "#15803d" }}>✅</button>
-                        <button onClick={() => rejectCompletionRequest(t)} title="Từ chối" style={{ padding: "3px 6px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>↩</button>
+                        <button onClick={() => rejectCompletionRequest(t)} title="Trả lại làm lại" style={{ padding: "3px 6px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>↩</button>
                       </>)}
                       {t.completion_requested && !canApprove(t) && (currentUser?.employee_id === t.eid || t.requested_by === currentUser?.full_name) && <button onClick={() => remindApproval(t)} title={t.reminder_at ? `Đã nhắc lúc ${t.reminder_at}` : "Nhắc duyệt"} style={{ padding: "3px 6px", border: "1px solid #fbbf24", borderRadius: 5, background: "#fff", cursor: "pointer", fontSize: 12, color: "#92400e" }}>🔔</button>}
                       {canEditTask(t) && <button onClick={() => openEditTask(t)} style={{ padding: "3px 6px", border: "1px solid #d1d5db", borderRadius: 5, background: "#f9fafb", cursor: "pointer", fontSize: 12 }}>✏️</button>}

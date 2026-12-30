@@ -52,7 +52,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
         if (!deadline) continue;
         const status = stepStatus(steps, i, deadline, today, p.locked);
         if (!status) continue;
-        out.push({ id: `projstep_${p.id}_${s.id}`, eid: s.lead_eid, deadline, status, rating: stepRatingKey(s.quality), collab_eids: "[]", suspicious_completion: false, weight: coefOf(s.catalog_code, catalogByCode, s.coef) });
+        out.push({ id: `projstep_${p.id}_${s.id}`, eid: s.lead_eid, deadline, status, rating: stepRatingKey(s.quality), collab_eids: "[]", suspicious_completion: false, weight: coefOf(s.catalog_code, catalogByCode, s.coef), rework_count: s.rework_count || 0 });
       }
       if (p.quality_rating && p.quality_rated_at && p.lead_eid) {
         const status = p.quality_on_time === false ? "completed_late" : "completed";
@@ -73,7 +73,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
         if (!s.lead_eid || !s.deadline) continue;
         const status = stepStatus(steps, i, s.deadline, today, t.locked);
         if (!status) continue;
-        out.push({ id: `otherstep_${t.id}_${s.id}`, eid: s.lead_eid, deadline: s.deadline, status, rating: stepRatingKey(s.quality || 2), collab_eids: JSON.stringify(s.collab_eids || []), suspicious_completion: false, weight: coefOf(s.catalog_code, catalogByCode, s.coef), rework_count: 0 });
+        out.push({ id: `otherstep_${t.id}_${s.id}`, eid: s.lead_eid, deadline: s.deadline, status, rating: stepRatingKey(s.quality || 2), collab_eids: JSON.stringify(s.collab_eids || []), suspicious_completion: false, weight: coefOf(s.catalog_code, catalogByCode, s.coef), rework_count: s.rework_count || 0 });
       }
     }
     return out;
@@ -267,7 +267,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
     const collabDone = sumW(collabTasks.filter(t => isCompletedStatus(t.status)));
     const collabTotal = sumW(collabTasks);
     const lb = s.eligible ? loadBonusOf(empId, year, month) : { ratio: null, bonus: 0 };
-    return { loadRatio: lb.ratio, loadBonus: lb.bonus, rankScore: Math.round((s.perfScore + lb.bonus) * 10) / 10, total: etWeight, done: s.done, onTime: s.onTime, completedLate: s.completedLate, over: s.over, resolved: s.resolved, completionRate, collabTotal, collabDone, perfScore: s.perfScore, eligible: s.eligible, breakdown: s.breakdown };
+    return { loadRatio: lb.ratio, loadBonus: lb.bonus, rankScore: Math.round((s.perfScore + lb.bonus) * 10) / 10, total: etWeight, done: s.done, onTime: s.onTime, completedLate: s.completedLate, over: s.over, resolved: s.resolved, completionRate, collabTotal, collabDone, perfScore: s.perfScore, eligible: s.eligible, count: s.count, needCount: s.needCount, needWeight: s.needWeight, breakdown: s.breakdown };
   };
 
   const repEmpData = useMemo(() => (employees || []).filter(e => !MANAGER_EMP_ROLES.includes(e.role) && isRankable(e) && wasActiveIn(e, repYear, repMonth + 1)).map(emp => {

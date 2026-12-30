@@ -21,7 +21,7 @@ export function managerScore(items, empCount, approve, cfg = KPI_DEFAULT, common
   const onTimeRate = s.resolved > 0 ? Math.round(s.onTime / s.resolved * 100) : 0;
   const slow = approve && approve.totalReq > 0 ? { slowCount: approve.slowCount || 0, reqCount: approve.totalReq } : { slowCount: 0, reqCount: 0 };
   return {
-    onTimeW: s.onTime, lateW: s.completedLate, overW: s.over, doneW: s.done, resolvedW: s.resolved, eligible: s.eligible,
+    onTimeW: s.onTime, lateW: s.completedLate, overW: s.over, doneW: s.done, resolvedW: s.resolved, eligible: s.eligible, count: s.count, needCount: s.needCount, needWeight: s.needWeight,
     perHead: Math.round(s.resolved / ec * 10) / 10, onTimeRate, perfScore: s.perfScore,
     breakdown: s.breakdown ? { ...s.breakdown, ...slow } : null,
   };

@@ -33,7 +33,7 @@ export default function RaterStats({ tasks, year, card }) {
       <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>🧭 Phân bố mức chấm theo người nghiệm thu — {year}</div>
       <div style={{ fontSize: 11.5, color: "#9ca3af", marginBottom: 10 }}>
         Điểm Chất lượng chỉ phân biệt được người làm tốt/chưa tốt khi người chấm dùng đủ các mức. Dòng ⚠ là người chấm gần như một mức cho mọi việc (từ 15 việc trở lên, ≥ 90% cùng một mức).
-        {doneAll > 0 && <> Việc đã hoàn thành chưa có mức chấm/người chấm: <b>{unrated}/{doneAll}</b> ({Math.round(unrated / doneAll * 100)}%) — được tính mặc định "Trung bình".</>}
+        {doneAll > 0 && <> Việc đã hoàn thành chưa có mức chấm/người chấm: <b>{unrated}/{doneAll}</b> ({Math.round(unrated / doneAll * 100)}%) — được tính mặc định "Tốt".</>}
       </div>
       {!rows.length ? <div style={{ fontSize: 12.5, color: "#9ca3af" }}>Chưa có dữ liệu chấm trong kỳ này.</div> : (
         <div style={{ overflowX: "auto" }}>

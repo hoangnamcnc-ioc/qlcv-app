@@ -1,8 +1,9 @@
 import { useState, useMemo } from "react";
 import { DIFFICULTY_CRITERIA, difficultyCoef, STANDARD_POINT } from "../kpiFramework";
 import { DEPTS, deptLabel } from "../constants";
+import { askConfirm } from "../dialog";
 
-const GROUPS = ["N1", "N2", "N3", "N4", "N5"];
+const GROUPS = ["N0", "N1", "N2", "N3", "N4", "N5"];
 const norm = s => String(s || "").toLowerCase();
 
 // Chọn SẢN PHẨM CHUẨN khi tạo việc: gắn hệ số quy đổi (tính điểm KPI theo khối lượng quy đổi).
@@ -116,7 +117,7 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
         <div style={{ ...card, padding: 16, border: "1px solid #c7d2fe" }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{items.some(i => i.code === form.code) ? "Sửa sản phẩm" : "Thêm sản phẩm chuẩn"}</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <input placeholder="Mã (vd HCTH-034)" value={form.code} onChange={e => setForm({ ...form, code: e.target.value.trim() })} style={inp} />
+            <input placeholder="Mã (vd HCTH-034)" disabled={!!form._edit} title={form._edit ? "Không đổi được mã sản phẩm đã có" : ""} value={form.code} onChange={e => setForm({ ...form, code: e.target.value.trim() })} style={inp} />
             <select value={form.dept || ""} onChange={e => setForm({ ...form, dept: e.target.value })} style={inp}><option value="">Dùng chung</option>{DEPTS.map(d => <option key={d} value={d}>{deptLabel(d)}</option>)}</select>
             <input placeholder="Tên công việc/sản phẩm" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} style={{ ...inp, gridColumn: "1 / 3" }} />
             <input placeholder="Sản phẩm đầu ra" value={form.output || ""} onChange={e => setForm({ ...form, output: e.target.value })} style={inp} />
@@ -125,8 +126,9 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
             <input type="number" placeholder="Điểm" value={form.points ?? ""} onChange={e => setForm({ ...form, points: e.target.value })} style={inp} />
             <input type="number" step={0.1} placeholder="Hệ số quy đổi" value={form.coef ?? ""} onChange={e => setForm({ ...form, coef: e.target.value })} style={inp} />
           </div>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 10, fontSize: 12.5 }}><input type="checkbox" checked={form.active !== false} onChange={e => setForm({ ...form, active: e.target.checked })} /> Đang dùng (bỏ chọn để ngừng dùng: không còn trong ô chọn khi giao việc; việc đã gắn vẫn giữ hệ số)</label>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <button disabled={!form.code || !form.name || !(Number(form.coef) > 0)} onClick={async () => { if (await onSave({ ...form, points: form.points === "" || form.points == null ? null : Number(form.points), coef: Number(form.coef), dept: form.dept || null, ...(hasHours ? { hours: Number(form.hours) > 0 ? Number(form.hours) : null } : {}) })) setForm(null); }} style={{ padding: "8px 14px", border: "none", borderRadius: 8, background: "#4f46e5", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>💾 Lưu</button>
+            <button disabled={!form.code || !form.name || !(Number(form.coef) > 0)} onClick={async () => { const { _edit, ...row } = form; if (!_edit && items.some(i => i.code === row.code) && !await askConfirm(`Mã ${row.code} đã có trong danh mục. Ghi đè sản phẩm đó?`)) return; if (await onSave({ ...row, points: form.points === "" || form.points == null ? null : Number(form.points), coef: Number(form.coef), dept: form.dept || null, ...(hasHours ? { hours: Number(form.hours) > 0 ? Number(form.hours) : null } : {}) })) setForm(null); }} style={{ padding: "8px 14px", border: "none", borderRadius: 8, background: "#4f46e5", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>💾 Lưu</button>
             <button onClick={() => setForm(null)} style={{ padding: "8px 14px", border: "1px solid #d1d5db", borderRadius: 8, background: "#f9fafb", fontSize: 13, cursor: "pointer" }}>Hủy</button>
           </div>
         </div>
@@ -146,10 +148,10 @@ export default function KpiCatalog({ items, canEdit, onSave, card, inp, proposal
             <tbody>{list.map(i => (
               <tr key={i.code} style={{ borderTop: "1px solid #f3f4f6", opacity: i.active === false ? 0.5 : 1 }}>
                 <td style={{ ...td, whiteSpace: "nowrap", color: "#6b7280" }}>{i.code}</td>
-                <td style={td}>{i.name}{i.output && <div style={{ fontSize: 11, color: "#9ca3af" }}>→ {i.output}</div>}</td>
+                <td style={td}>{i.name}{i.active === false && <span style={{ marginLeft: 6, fontSize: 11, background: "#f3f4f6", color: "#374151", padding: "1px 7px", borderRadius: 8 }}>Ngừng dùng</span>}{i.output && <div style={{ fontSize: 11, color: "#9ca3af" }}>→ {i.output}</div>}</td>
                 <td style={td}>{i.grp}</td>{hasHours && <td style={td}>{i.hours ?? "—"}</td>}<td style={td}>{i.points}</td><td style={{ ...td, fontWeight: 700, color: "#4338ca" }}>{i.coef}</td>
                 <td style={{ ...td, fontSize: 11.5 }}>{i.dept ? deptLabel(i.dept) : "Chung"}</td>
-                {canEdit && <td style={td}><button onClick={() => setForm({ ...i })} style={{ border: "none", background: "none", cursor: "pointer" }} title="Sửa">✏️</button></td>}
+                {canEdit && <td style={td}><button onClick={() => setForm({ ...i, _edit: true })} style={{ border: "none", background: "none", cursor: "pointer" }} title="Sửa">✏️</button><button onClick={async () => { const off = i.active !== false; if (await askConfirm(off ? `Ngừng dùng "${i.name}"?\n\nSản phẩm không còn hiện khi giao việc. Việc đã gắn vẫn giữ hệ số và điểm.` : `Dùng lại "${i.name}"?`)) onSave({ ...i, active: !off }); }} style={{ border: "none", background: "none", cursor: "pointer" }} title={i.active === false ? "Dùng lại" : "Ngừng dùng"}>{i.active === false ? "♻️" : "🚫"}</button></td>}
               </tr>
             ))}</tbody>
           </table>

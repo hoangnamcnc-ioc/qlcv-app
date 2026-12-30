@@ -2,9 +2,10 @@ import { useState, useMemo } from "react";
 import { supabase } from "../supabase";
 import { isDailyRecurring } from "../taskNudge";
 import { DEPTS, RATING, LATE_REASONS, STATUS_ORDER } from "../constants";
-import { todayStr, nowStr, parseNowStr, getStatus, isCompletedStatus, isLateStatus, parseJSON } from "../helpers";
-import { askConfirm } from "../dialog";
-import { canJudge, isRoutedApprover } from "../approvalRules";
+import { todayStr, nowStr, fmtDate, parseNowStr, getStatus, isCompletedStatus, isLateStatus, parseJSON } from "../helpers";
+import { askConfirm, askPrompt } from "../dialog";
+import { canJudge, isRoutedApprover, canDeleteTaskOf } from "../approvalRules";
+import { deadlineAfterReject } from "../stepTasks";
 import { writeTolerant } from "../dbTolerant";
 import { w } from "../scoring";
 
@@ -15,7 +16,7 @@ const PAGE_SIZE = 20;
 // Toàn bộ logic nghiệp vụ của "Nhiệm vụ": phân quyền, CRUD, luồng yêu cầu/duyệt hoàn thành,
 // lọc/phân trang, và các danh sách phái sinh dùng cho thông báo.
 // Tách khỏi App.jsx để component chính không phải ôm hết state + xử lý của module này.
-export default function useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations, users, decorate = same }) {
+export default function useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations, users, decorate = same, holidays = [] }) {
   // ── Phân quyền ──
   // Nhân viên NAY được XEM toàn bộ việc của phòng mình (chỉ xem — sửa/cập nhật/duyệt vẫn giới hạn theo quyền
   // riêng ở canEditTask/canUpdateProgress/canApprove). Cộng tác viên khác phòng vẫn thấy việc mình phối hợp.
@@ -33,7 +34,7 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     return false;
   }, [currentUser, canSeeAll, canCreate, userDept]);
   const canEditTask = useMemo(() => (t) => { if (!currentUser) return false; if (["admin", "director"].includes(currentUser.role)) return true; if (["manager", "deputy_manager", "manager_hcth"].includes(currentUser.role)) return t.dept === userDept; return false; }, [currentUser, userDept]);
-  const canDeleteTask = useMemo(() => (t) => { if (!currentUser) return false; if (["admin", "director"].includes(currentUser.role)) return true; if (["manager", "manager_hcth"].includes(currentUser.role)) return t.dept === userDept; return false; }, [currentUser, userDept]);
+  const canDeleteTask = useMemo(() => t => canDeleteTaskOf(currentUser, userDept, t, todayStr), [currentUser, userDept]); // việc đã vào điểm KPI: chỉ BGĐ xóa
   // Cập nhật tiến độ: người chủ trì, quản lý, VÀ người phối hợp (họ đóng góp phần việc nên được ghi nhận tiến độ).
   const canUpdateProgress = useMemo(() => (t) => canEditTask(t) || currentUser?.employee_id === t.eid || parseJSON(t.collab_eids, []).includes(currentUser?.employee_id), [canEditTask, currentUser]);
   // Yêu cầu hoàn thành: CHỈ người chủ trì (t.eid) + quản lý — KHÔNG tính người phối hợp, vì hoàn thành là
@@ -109,7 +110,7 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     const { error } = await writeTolerant(r => supabase.from("tasks").update(r).eq("id", task.id), updates); if (!error) { setTasks(p => p.map(t => t.id === task.id ? { ...t, ...updates } : t)); showToast(`Đã chuyển tiếp cho ${newEmp?.name}`); setForwardModal(null); setForwardEid(""); } else { showToast("Lỗi: " + (error.message || "không chuyển được"), "error"); } setSaving(false); };
 
   const [deleteConfirm, setDeleteConfirm] = useState(null);
-  const deleteTaskFn = async id => { setSaving(true); const task = tasks.find(t => t.id === id); const h = task ? parseJSON(task.history, []) : []; h.push({ action: "Xóa nhiệm vụ", by: currentUser.full_name, at: nowStr() }); const { error } = await supabase.from("tasks").update({ deleted: true, history: JSON.stringify(h) }).eq("id", id); if (error) { showToast("Lỗi: " + (error.message || "không xóa được"), "error"); setSaving(false); return; } setTasks(p => p.map(t => t.id === id ? { ...t, deleted: true } : t)); setModal(null); setSaving(false); showToast("Đã chuyển vào thùng rác"); };
+  const deleteTaskFn = async id => { const task = tasks.find(t => t.id === id); if (task && !canDeleteTask(task)) { showToast("Việc đã xong hoặc đã quá hạn thì chỉ Ban Giám đốc được xóa", "error"); return; } setSaving(true); const h = task ? parseJSON(task.history, []) : []; h.push({ action: "Xóa nhiệm vụ", by: currentUser.full_name, at: nowStr() }); const { error } = await supabase.from("tasks").update({ deleted: true, history: JSON.stringify(h) }).eq("id", id); if (error) { showToast("Lỗi: " + (error.message || "không xóa được"), "error"); setSaving(false); return; } setTasks(p => p.map(t => t.id === id ? { ...t, deleted: true } : t)); setModal(null); setSaving(false); showToast("Đã chuyển vào thùng rác"); };
   const restoreTaskFn = async id => { setSaving(true); const { error } = await supabase.from("tasks").update({ deleted: false }).eq("id", id); if (error) { showToast("Chưa khôi phục được: " + (error.message || ""), "error"); setSaving(false); return; } setTasks(p => p.map(t => t.id === id ? { ...t, deleted: false } : t)); setSaving(false); showToast("Đã khôi phục"); };
   const purgeTaskFn = async id => { setSaving(true); const { error } = await supabase.from("tasks").delete().eq("id", id); if (error) { showToast("Chưa xóa được: " + (error.message || ""), "error"); setSaving(false); return; } setTasks(p => p.filter(t => t.id !== id)); setSaving(false); showToast("Đã xóa vĩnh viễn"); };
 
@@ -181,10 +182,20 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     showToast("Đã duyệt hoàn thành nhiệm vụ");
     setApproveModal(null); setApproveRating(""); setApproveNote("");
   };
+  // Trả lại làm tiếp: BẮT BUỘC nêu lý do; tính 1 lần làm lại; cộng bù thời gian chờ duyệt vào hạn chót.
   const rejectCompletionRequest = async (task) => {
-    if (!await askConfirm("Từ chối yêu cầu hoàn thành và trả nhiệm vụ về cho người thực hiện làm lại?")) return;
-    const ok = await updateTask(task.id, { completion_requested: false, ...("rework_count" in task ? { rework_count: (task.rework_count || 0) + 1 } : {}) }, "Từ chối yêu cầu hoàn thành, yêu cầu làm lại");
-    if (ok) showToast("Đã từ chối, nhiệm vụ trở lại trạng thái thực hiện");
+    const deadline = deadlineAfterReject(task.deadline, parseNowStr(task.requested_at), new Date(), holidays);
+    const moved = deadline !== task.deadline;
+    const reason = await askPrompt(`Trả lại "${task.title}" để làm lại?\n\n• Người thực hiện bị trừ điểm chất lượng KPI cho mỗi lần làm lại.\n${moved ? `• Hạn chót chuyển sang ${fmtDate(deadline)} để bù thời gian chờ duyệt.` : "• Hạn chót giữ nguyên."}\n\nLý do trả lại (bắt buộc, ít nhất 5 ký tự):`, "", { okText: "Trả lại" });
+    if (reason === null) return;
+    if (reason.trim().length < 5) { showToast("Chưa trả lại: cần nêu rõ lý do (ít nhất 5 ký tự)", "error"); return; }
+    const ok = await updateTask(task.id, {
+      completion_requested: false, progress: Math.min(task.progress || 0, 90),
+      ...(moved ? { deadline } : {}),
+      ...(task.ext_proposed && task.ext_proposed <= deadline ? { ext_proposed: null, ext_reason: null, ext_requested_by: null, ext_requested_at: null } : {}),
+      ...("rework_count" in task ? { rework_count: (task.rework_count || 0) + 1 } : {}),
+    }, `Trả lại làm lại: "${reason.trim()}"${moved ? ` (hạn chuyển sang ${fmtDate(deadline)})` : ""}`);
+    if (ok) showToast(moved ? `Đã trả lại, hạn mới ${fmtDate(deadline)}` : "Đã trả lại cho người thực hiện");
   };
 
   // ── Nhắc duyệt: người yêu cầu có thể nhắc nếu treo quá lâu, giới hạn 1 lần/4 giờ để tránh làm phiền ──

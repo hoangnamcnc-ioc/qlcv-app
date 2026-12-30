@@ -2,13 +2,14 @@
 // (cleanup_storage.py, sync_vanban.py) dùng tiếp không phải sửa. File lưu thẳng trên đĩa: $STORAGE_DIR/<bucket>/<đường-dẫn>.
 //
 // Quyền (JWT HS256 ký bằng JWT_SECRET — cùng khóa với PostgREST):
-//   • tải lên: khóa anon hoặc service_role      • xem công khai: bucket công khai, KHÔNG cần khóa
-//   • tải về có xác thực / HEAD: anon hoặc service_role      • liệt kê, xóa, tạo bucket: chỉ service_role
+//   • tải lên: thẻ phiên của người đã đăng nhập, hoặc service_role      • xem công khai: bucket công khai, KHÔNG cần khóa
+//   • tải về có xác thực / HEAD: như trên      • liệt kê, xóa, tạo bucket: chỉ service_role
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import Busboy from "busboy";
+import { verifyJwt, tokenOf } from "./session.js";
 
 export function createStorage({ dir, jwtSecret, maxBytes = 100 * 1024 * 1024 }) {
   const ROOT = path.resolve(dir);
@@ -26,18 +27,10 @@ export function createStorage({ dir, jwtSecret, maxBytes = 100 * 1024 * 1024 }) 
   const err = (res, code, error, message) => send(res, code, { statusCode: String(code), error, message });
 
   // ── JWT ──
+  // Khóa công khai (anon, nằm sẵn trong trang web) KHÔNG đủ để dùng kho file: phải là thẻ phiên có mã tài khoản (uid) hoặc service_role
   function role(req) {
-    const tok = ((req.headers.authorization || "").replace(/^Bearer\s+/i, "") || req.headers.apikey || "").toString();
-    const p = tok.split(".");
-    if (p.length !== 3) return null;
-    try {
-      const sig = crypto.createHmac("sha256", jwtSecret).update(`${p[0]}.${p[1]}`).digest();
-      const given = Buffer.from(p[2], "base64url");
-      if (sig.length !== given.length || !crypto.timingSafeEqual(sig, given)) return null;
-      const pl = JSON.parse(Buffer.from(p[1], "base64url").toString("utf8"));
-      if (pl.exp && pl.exp < Date.now() / 1000) return null;
-      return pl.role || null;
-    } catch { return null; }
+    const pl = verifyJwt(tokenOf(req), jwtSecret);
+    return pl?.role === "service_role" || pl?.uid ? pl.role || null : null;
   }
 
   // ── Đường dẫn an toàn (chống ../ và ký tự lạ) ──
@@ -176,7 +169,7 @@ export function createStorage({ dir, jwtSecret, maxBytes = 100 * 1024 * 1024 }) 
       if (!t || !t.rel) return err(res, 404, "not_found", "Object not found");
       if (req.method === "POST" || req.method === "PUT") {
         if (!anyKey) return err(res, 403, "Forbidden", "Không có quyền tải lên");
-        return await writeFile(req, res, t, String(req.headers["x-upsert"] || "").toLowerCase() === "true");
+        return await writeFile(req, res, t, admin && String(req.headers["x-upsert"] || "").toLowerCase() === "true");
       }
       if (req.method === "GET" || req.method === "HEAD") {
         if (!anyKey) return err(res, 403, "Forbidden", "Không có quyền");

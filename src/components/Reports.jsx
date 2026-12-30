@@ -10,6 +10,8 @@ import { GradingTab, ExecTab, TaskResultReportTab, CatalogTab } from "./ExecRepo
 // Làm tròn 2 chữ số cho các cột "việc quy đổi" (hệ số Bảng KPI) — tránh hiển thị số lẻ float kiểu 12.379999999999
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
+// Vì sao chưa đủ điều kiện: thiếu SỐ VIỆC đến hạn, hay đủ việc nhưng tổng khối lượng quy đổi còn thấp
+const whyNotEligible = e => (e.count ?? 0) < (e.needCount ?? 5) ? `cần ≥ ${e.needCount ?? 5} việc đã đến hạn, hiện ${e.count ?? 0}` : `khối lượng quy đổi cần ≥ ${e.needWeight}, hiện ${e.resolved ?? e.resolvedW ?? 0}`;
 export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow,
   isMobile, inp,
   repTab, setRepTab,
@@ -92,7 +94,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
           <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
             <div style={{ padding: "10px 16px", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
               <span style={{ fontWeight: 600, fontSize: 13 }}>Hiệu suất nhân viên</span>
-              {!isMobile && <span style={{ fontSize: 11, color: "#9ca3af" }}>Điểm = Thời hạn(60%) + Chất lượng(40%) − Phạt + Thưởng KL + Thưởng ưu tiên + Thưởng PH · Phạt 2đ/việc trễ & quá hạn · Thưởng KL: +1đ/việc vượt 15, tối đa +10đ · Thưởng ưu tiên: +0.5đ/việc Cao đúng hạn, tối đa +5đ · Chỉ tính trên việc ĐÃ ĐẾN HẠN (≥5)</span>}
+              {!isMobile && <span style={{ fontSize: 11, color: "#9ca3af" }}>KPI = Tiêu chí chung (tối đa 30) + 70% × trung bình 3 tỷ lệ Số lượng, Tiến độ, Chất lượng · tính theo hệ số Bảng KPI, trên việc đã xong hoặc đã quá hạn</span>}
             </div>
             <div style={{ padding: "8px 16px", background: "#fffbeb", borderBottom: "1px solid #fde68a", fontSize: 11.5, color: "#92400e", lineHeight: 1.65 }}>
               ⚠️ Cột <b>Tổng</b> ở đây là <b>việc quy đổi của riêng tháng đang chọn</b>, đã cộng cả: việc <b>phối hợp</b> (mỗi việc = ½ hệ số),
@@ -153,7 +155,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
                         <td style={{ padding: "9px 12px", color: "#9ca3af" }}>{Math.round((e.total - e.resolved) * 100) / 100 || 0}</td>
                         <td style={{ padding: "9px 12px" }}>{e.collabTotal > 0 ? <span style={{ fontSize: 12, background: "#ede9fe", color: "#7c3aed", padding: "2px 7px", borderRadius: 8 }}>🤝 {r2(e.collabDone)}/{r2(e.collabTotal)}</span> : <span style={{ color: "#9ca3af" }}>–</span>}</td>
                         <td style={{ padding: "9px 12px" }}>
-                          {!e.eligible ? <span style={{ fontSize: 12, color: "#9ca3af" }}>{e.resolved > 0 && <b style={{ color: "#6b7280", marginRight: 6 }}>~{e.perfScore}đ (tham khảo)</b>}Chưa đủ ĐK <span style={{ fontSize: 10 }}>(cần ≥5, hiện {e.resolved})</span></span> : (
+                          {!e.eligible ? <span style={{ fontSize: 12, color: "#9ca3af" }}>{e.resolved > 0 && <b style={{ color: "#6b7280", marginRight: 6 }}>~{e.perfScore}đ (tham khảo)</b>}Chưa đủ ĐK <span style={{ fontSize: 10 }}>({whyNotEligible(e)})</span></span> : (
                             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                               <div style={{ width: 60, height: 6, background: "#e5e7eb", borderRadius: 6, overflow: "hidden" }}><div style={{ height: "100%", width: e.perfScore + "%", background: e.perfScore >= 80 ? "#16a34a" : e.perfScore >= 50 ? "#f59e0b" : "#dc2626", borderRadius: 6 }} /></div>
                               <span style={{ fontSize: 12, fontWeight: 700, color: e.perfScore >= 80 ? "#15803d" : e.perfScore >= 50 ? "#92400e" : "#b91c1c" }}>{e.perfScore}đ{e.loadBonus > 0 && <span title={`Khối lượng ×${e.loadRatio} trung vị cùng phòng → +${e.loadBonus} điểm xếp hạng`} style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 600, color: "#7c3aed", background: "#f5f3ff", borderRadius: 6, padding: "1px 6px", whiteSpace: "nowrap" }}>⚖️ +{e.loadBonus} KL</span>}</span>
@@ -386,7 +388,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
               </>) : (() => {
                 const rows = (e.monthly || []).map((m, idx) => ({ ...m, monthIdx: idx })).filter(m => m.eligible);
                 return (<>
-                  <div style={{ padding: "10px 18px 0", fontSize: 11.5, color: "#9ca3af" }}>{rows.length} tháng phòng đủ điều kiện (≥5 việc quy đổi đến hạn) trong năm — các tháng còn lại không tính.</div>
+                  <div style={{ padding: "10px 18px 0", fontSize: 11.5, color: "#9ca3af" }}>{rows.length} tháng phòng đủ điều kiện (≥5 việc đến hạn) trong năm — các tháng còn lại không tính.</div>
                   <div style={{ padding: "8px 18px 0" }}>
                     {rows.map(m => (
                       <div key={m.monthIdx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid #f3f4f6" }}>
@@ -596,7 +598,7 @@ function MeTab({ isMobile, inp, myEid, repEmpData = [], managerBoard = [], leade
                 <button onClick={() => isMgr ? onWhyMgr(me) : onWhy(me)} style={{ background: "none", border: "1px solid #e5e7eb", borderRadius: 6, padding: "2px 8px", cursor: "pointer", fontSize: 11, color: "#6b7280" }}>ℹ️ Vì sao điểm này?</button>
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: "#6b7280" }}>{me.perfScore != null && me.resolved > 0 && <b style={{ color: "#6b7280" }}>~{me.perfScore}đ (tham khảo)</b>} · Chưa đủ điều kiện xếp hạng <span style={{ fontSize: 11 }}>(cần ≥5 việc đến hạn, hiện {me.resolved ?? 0})</span></div>
+              <div style={{ fontSize: 13, color: "#6b7280" }}>{me.perfScore != null && me.resolved > 0 && <b style={{ color: "#6b7280" }}>~{me.perfScore}đ (tham khảo)</b>} · Chưa đủ điều kiện xếp hạng <span style={{ fontSize: 11 }}>({whyNotEligible(me)})</span></div>
             )}
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
               {chip("#e0e7ff", "#4338ca", `Tổng: ${r2(me.total)}`)}

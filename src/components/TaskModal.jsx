@@ -233,6 +233,13 @@ export default function TaskModal({
             </div>
           )}
 
+          {!modal.completed && !modal.completion_requested && (() => {
+            const last = parseJSON(modal.history, []).filter(h => /^(Trả lại làm lại|Yêu cầu duyệt hoàn thành)/.test(h.action || "")).pop();
+            return last?.action.startsWith("Trả lại làm lại") ? (
+              <div style={{ marginBottom: 14, padding: "10px 14px", background: "#fff5f5", borderRadius: 10, border: "1px solid #fca5a5", fontSize: 12.5, color: "#991b1b" }}>↩ <b>{last.by}</b> đã trả việc này lại: {last.action.replace(/^Trả lại làm lại: /, "")}</div>
+            ) : null;
+          })()}
+
           {modal.status === "pending_approval" && (
             <div style={{ marginBottom: 14, padding: "12px 14px", background: "#fffbeb", borderRadius: 10, border: "2px solid #fbbf24" }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", marginBottom: 6, display: "flex", alignItems: "center", gap: 6 }}>📨 Đang chờ duyệt hoàn thành</div>
@@ -242,7 +249,7 @@ export default function TaskModal({
               {canApprove(modal) ? (
                 <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                   <button onClick={() => { openApproveModal(modal); setModal(null); }} style={{ flex: 1, padding: "8px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>✅ Duyệt & đánh giá</button>
-                  <button onClick={() => { rejectCompletionRequest(modal); setModal(null); }} style={{ flex: 1, padding: "8px", border: "1px solid #fca5a5", borderRadius: 8, background: "#fff0f0", color: "#dc2626", cursor: "pointer", fontSize: 13 }}>↩ Từ chối</button>
+                  <button onClick={() => { rejectCompletionRequest(modal); setModal(null); }} style={{ flex: 1, padding: "8px", border: "1px solid #fca5a5", borderRadius: 8, background: "#fff0f0", color: "#dc2626", cursor: "pointer", fontSize: 13 }}>↩ Trả lại</button>
                 </div>
               ) : (
                 <div style={{ marginTop: 8 }}>
@@ -395,6 +402,7 @@ export default function TaskModal({
             {(canEditTask(modal) || (canEditOwnSelfTask && canEditOwnSelfTask(modal))) && <button onClick={() => { openEditTask(modal); setModal(null); }} title={canEditTask(modal) ? "Chỉnh sửa" : "Sửa việc bạn tự tạo (khi chưa gửi duyệt)"} style={{ padding: "7px 14px", border: "1px solid #d1d5db", borderRadius: 7, background: "#f9fafb", cursor: "pointer", fontSize: 12 }}>✏️</button>}
           </div>
           {canDeleteTask(modal) && <button onClick={() => { setDeleteConfirm(modal.id); setModal(null); }} style={{ padding: "7px 14px", border: "1px solid #fca5a5", borderRadius: 7, background: "#fff0f0", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>🗑️ Xóa</button>}
+          {!canDeleteTask(modal) && ["manager", "manager_hcth"].includes(currentUser?.role) && canEditTask(modal) && <span style={{ fontSize: 11, color: "#9ca3af", alignSelf: "center", textAlign: "right" }}>Việc đã xong hoặc quá hạn: chỉ Ban Giám đốc xóa được</span>}
         </div>
       </div>
 

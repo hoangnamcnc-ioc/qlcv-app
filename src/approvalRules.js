@@ -41,3 +41,21 @@ export const canVerifySupport = (user, myDept, handler, collabEids = []) => {
   if (userLevel(user?.role) < 2 || !handler || handler.dept !== myDept) return false;
   return canJudge(user, handler) && !collabEids.includes(user.employee_id);
 };
+// Bước "Nhiệm vụ khác" chờ duyệt thì BÁO cho ai: Ban Giám đốc; Tổ trưởng/Tổ phó (trừ người chủ trì bước).
+// Tổ không còn ai duyệt được (tổ trưởng tự chủ trì, không có tổ phó) → người tạo là quản lý, và lãnh đạo phòng của người chủ trì.
+export const isOtherStepApprover = ({ user, myDept, task, team, step, lead }) => {
+  if (isTop(user)) return true;
+  const me = user?.employee_id;
+  if (!me || step.lead_eid === me) return false;
+  const heads = (team || []).filter(m => (m.role === "leader" || m.role === "deputy") && m.eid !== step.lead_eid);
+  if (heads.length) return heads.some(m => m.eid === me);
+  if (userLevel(user.role) < 2 || !canJudge(user, lead)) return false;
+  return task.created_by_id === user.id || (!!lead && lead.dept === myDept);
+};
+// Xóa nhiệm vụ: Ban Giám đốc xóa được mọi việc; Trưởng phòng chỉ xóa việc của phòng CHƯA vào điểm (chưa xong và chưa quá hạn).
+export const canDeleteTaskOf = (user, userDept, t, todayStr) => {
+  if (isTop(user)) return true;
+  if (userLevel(user?.role) < 3 || t.dept !== userDept) return false;
+  if (t.pending_create || t.create_rejected) return true;
+  return !t.completed && !(t.deadline && t.deadline < todayStr);
+};

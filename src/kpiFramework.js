@@ -58,8 +58,9 @@ export function frameworkScore(allItems, cfg, common) {
   const onTime = sum(t => (t.status === "completed" ? w(t) : 0));
   const completedLate = sum(t => (t.status === "completed_late" ? w(t) : 0));
   const over = sum(t => (t.status === "overdue" ? w(t) : 0));
+  const cnt = { count: items.length, needCount: cfg.minResolved, needWeight: cfg.minWeight ?? 0 }; // để hiển thị vì sao chưa đủ điều kiện
   const eligible = items.length >= cfg.minResolved && assigned >= (cfg.minWeight ?? 0); // đếm SỐ VIỆC + khối lượng quy đổi tối thiểu
-  if (assigned <= 0) return { onTime, completedLate, over, done, resolved: assigned, eligible, perfScore: 0, breakdown: null };
+  if (assigned <= 0) return { onTime, completedLate, over, done, resolved: assigned, eligible, ...cnt, perfScore: 0, breakdown: null };
   const late = t => (t.status === "completed_late" ? Math.max(1, Math.round(t.lateDays || 1)) : 0);
   const raw = f => items.reduce((a, t) => a + f(t), 0); // không làm tròn để % tiến độ/chất lượng chính xác
   const progW = raw(t => (isDone(t) ? w(t) * Math.max(0, 1 - cfg.lateDayPenalty * late(t)) : 0));
@@ -74,7 +75,7 @@ export function frameworkScore(allItems, cfg, common) {
   const kpi = entered ? common.total + evalPct * (cfg.evalWeight / 100) : evalPct;
   const r1 = x => Math.round(x * 10) / 10;
   return {
-    onTime, completedLate, over, done, resolved: assigned, eligible,
+    onTime, completedLate, over, done, resolved: assigned, eligible, ...cnt,
     perfScore: Math.max(0, Math.min(100, Math.round(kpi))),
     breakdown: { mode: "framework", qty: r1(qty), progress: r1(prog), quality: r1(qual), evalPct: r1(evalPct), common: entered ? common.total : null, commonFrom: entered ? common.from : null, provisional: !entered, evalWeight: cfg.evalWeight },
   };

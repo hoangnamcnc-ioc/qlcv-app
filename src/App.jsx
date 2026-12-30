@@ -17,7 +17,7 @@ import { leaderTodos, isLeaderUser } from "./leaderTodos";
 import { DialogHost } from "./dialog";
 import { CatalogPicker, TaskKpiFields } from "./components/KpiCatalog";
 import { catalogMap, withCoef, hasCoef } from "./catalogCoef";
-import { canJudge, canVerifySupport, approverName } from "./approvalRules";
+import { canJudge, canVerifySupport, approverName, isOtherStepApprover } from "./approvalRules";
 import { writeTolerant, readAll } from "./dbTolerant";
 
 // Cột dùng để tính điểm; cột mới (SQL 54) chưa có thì đọc bản không có cột đó
@@ -535,7 +535,7 @@ export default function App() {
     notifications, unratedTasks, suspiciousTasks, myPendingTaskApprovals, myPendingExtRequests,
     seenKey, markSeen, myAssignedTasks, myNewTasks, myOverdueTasks, myNewTaskIds,
     pendingCreateTasks, myPendingCreateApprovals, myOwnPendingCreate, approveCreateTask, rejectCreateTask, rejectedCreateTasks,
-  } = useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations, users, decorate });
+  } = useTasks({ tasks, setTasks, employees, currentUser, canSeeAll, userDept, canCreate, showToast, getEmp, setModal, setSaving, delegations, users, decorate, holidays });
 
   // ── Hiệu suất/Báo cáo (tổng hợp phòng ban, điểm hiệu suất tháng, bảng xếp hạng, thống kê trễ hạn/quá tải) ──
   const {
@@ -641,14 +641,13 @@ export default function App() {
     const out=[];
     (otherTasks||[]).forEach(ot=>{
       const team=parseJSON(ot.team,[]);
-      const isLeaderOrDeputy=team.some(m=>m.eid===myEid&&(m.role==="leader"||m.role==="deputy"));
-      if(!isLeaderOrDeputy&&!isAdminLike)return;
+      if(ot.locked||ot.pending_create||ot.create_rejected)return;
       parseJSON(ot.steps,[]).forEach((s,idx)=>{
-        if(s.status==="pending_approval"&&(isAdminLike||s.lead_eid!==myEid))out.push({taskId:ot.id,taskName:ot.name,stepIdx:idx,content:s.content,requested_by:s.requested_by,requested_at:s.requested_at});
+        if(s.status==="pending_approval"&&isOtherStepApprover({user:currentUser,myDept:userDept,task:ot,team,step:s,lead:getEmp(s.lead_eid)}))out.push({taskId:ot.id,taskName:ot.name,stepIdx:idx,content:s.content,requested_by:s.requested_by,requested_at:s.requested_at});
       });
     });
     return out;
-  },[otherTasks,currentUser]);
+  },[otherTasks,currentUser,userDept,employees]); // eslint-disable-line react-hooks/exhaustive-deps
   // ── Nhiệm vụ có bình luận mới mà mình chưa xem (chỉ tính người liên quan trực tiếp: giao/chuyển tiếp/thực hiện/phối hợp) ──
   const unreadCommentTasks=useMemo(()=>{
     if(!currentUser)return[];
@@ -1166,10 +1165,10 @@ export default function App() {
             </Suspense>
           )}
           {view==="investment"&&(
-            <Investment catalog={kpiCatalog} currentUser={currentUser} employees={employees} users={users} getEmp={getEmp} isMobile={isMobile} inp={inp} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} showToast={showToast} onScoringChange={refreshScoringData} openProjectId={pendingOpenProjectId} onProjectOpened={()=>setPendingOpenProjectId(null)}/>
+            <Investment holidays={holidays} catalog={kpiCatalog} currentUser={currentUser} employees={employees} users={users} getEmp={getEmp} isMobile={isMobile} inp={inp} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} showToast={showToast} onScoringChange={refreshScoringData} openProjectId={pendingOpenProjectId} onProjectOpened={()=>setPendingOpenProjectId(null)}/>
           )}
           {view==="othertasks"&&(
-            <OtherTasks catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} tasksData={otherTasks} setTasksData={setOtherTasks} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} openTaskId={pendingOpenOtherTaskId} onTaskOpened={()=>setPendingOpenOtherTaskId(null)}/>
+            <OtherTasks holidays={holidays} catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} tasksData={otherTasks} setTasksData={setOtherTasks} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} openTaskId={pendingOpenOtherTaskId} onTaskOpened={()=>setPendingOpenOtherTaskId(null)}/>
           )}
           {view==="supportcases"&&(
             <SupportCases catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} onScoringChange={refreshScoringData} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles}/>

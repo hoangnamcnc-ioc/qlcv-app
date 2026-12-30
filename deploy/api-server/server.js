@@ -5,7 +5,9 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { createStorage } from "./storage.js";
-import { createSession, loginViaRest } from "./session.js";
+import { createSession, loginViaRest, verifyJwt, tokenOf } from "./session.js";
+import { createLimiter } from "./limiter.js";
+import { createRpc } from "./rpc.js";
 
 const PORT = Number(process.env.API_PORT || 3001);
 const API_DIR = path.resolve(process.env.API_DIR || new URL("../../api", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
@@ -17,8 +19,10 @@ const storage = process.env.JWT_SECRET
   : null;
 // Thẻ phiên đăng nhập (xem session.js)
 const dbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const limiter = createLimiter();
+const rpc = dbUrl ? createRpc({ base: dbUrl, limiter }) : null;
 const session = process.env.JWT_SECRET && dbUrl && process.env.SUPABASE_SERVICE_KEY
-  ? createSession({ jwtSecret: process.env.JWT_SECRET, login: loginViaRest({ base: dbUrl, key: process.env.SUPABASE_SERVICE_KEY }) })
+  ? createSession({ jwtSecret: process.env.JWT_SECRET, limiter, login: loginViaRest({ base: dbUrl, key: process.env.SUPABASE_SERVICE_KEY }) })
   : null;
 
 async function readBody(req, limit = 1_000_000) {
@@ -41,6 +45,12 @@ const server = http.createServer(async (req, res) => {
     try { req.body = await readBody(req, 10_000); return await session(req, res); }
     catch (e) { console.error(new Date().toISOString(), url.pathname, String(e?.message || e)); return res.status(500).json({ ok: false, error: "Chưa tạo được phiên đăng nhập" }); }
   }
+  if (url.pathname.startsWith("/rest/v1/rpc/") && rpc) {
+    try { const c = []; let n = 0; for await (const x of req) { n += x.length; if (n > 10_000_000) throw new Error("body quá lớn"); c.push(x); } return await rpc(req, res, url, Buffer.concat(c).toString("utf8")); }
+    catch (e) { console.error(new Date().toISOString(), url.pathname, String(e?.message || e)); if (!res.headersSent) res.status(502).json({ message: "Không gọi được cơ sở dữ liệu" }); return; }
+  }
+  // Trợ lý AI tốn hạn mức: chỉ người đã đăng nhập (có thẻ phiên) được dùng
+  if (url.pathname === "/api/ai-intent" && session && !verifyJwt(tokenOf(req), process.env.JWT_SECRET)?.uid) return res.status(401).json({ slots: null, error: "Cần đăng nhập" });
   if (!file) return res.status(404).json({ ok: false, error: "not found" });
   try {
     req.query = Object.fromEntries(url.searchParams);
