@@ -12,3 +12,12 @@ export function catalogOptions(items, dept, q, deptName = dept) {
   }
   return [...(own.length ? [{ label: `Mã riêng của ${deptName}`, items: own }] : []), ...[...common].map(([g, list]) => ({ label: `Dùng chung · ${g}`, items: list }))];
 }
+// Phiếu hỗ trợ chỉ chọn mã hỗ trợ (nhóm CH.HT) và các mã riêng của phòng đúng nghĩa hỗ trợ người dùng (ký số, email, SSO, gửi nhận văn bản, thư công vụ).
+// Mã CH.HT đơn vị thêm sau này hiện ở cả hai loại phiếu. Danh mục chưa có mã CH.HT nào thì để nguyên, tránh form không chọn được gì.
+const SUPPORT_OWN = new Set(["HT-NTS-002", "HT-NTS-019", "QL-KTDL-006", "QL-KTDL-011", "QL-KTDL-016"]);
+const SUPPORT_ONLY = new Set(["CH.HT.001", "CH.HT.002", "CH.HT.003", "CH.HT.004"]), DATACENTER_ONLY = new Set(["CH.HT.005", "CH.HT.006"]);
+export function supportCatalog(items, category) {
+  const all = items || [];
+  if (!all.some(i => i.active !== false && /^CH\.HT\./.test(i.code))) return all;
+  return all.filter(i => category === "datacenter" ? /^CH\.HT\./.test(i.code) && !SUPPORT_ONLY.has(i.code) : SUPPORT_OWN.has(i.code) || (/^CH\.HT\./.test(i.code) && !DATACENTER_ONLY.has(i.code)));
+}

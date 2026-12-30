@@ -7,6 +7,7 @@ import { askConfirm } from "./dialog";
 import { CatalogPicker, QtyField } from "./components/KpiCatalog";
 import { qtyOf, vnNum } from "./taskKpi";
 import { catalogMap, coefOf } from "./catalogCoef";
+import { supportCatalog } from "./catalogPick";
 import { canVerifySupport } from "./approvalRules";
 import { writeTolerant, readAll } from "./dbTolerant";
 
@@ -24,6 +25,7 @@ export default function SupportCases({ qtyOk, catalog, currentUser, employees, g
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
   const catMap = useMemo(() => catalogMap(catalog), [catalog]);
+  const formCat = form?.category || "support", formCatalog = useMemo(() => supportCatalog(catalog, formCat), [catalog, formCat]);
   const coef = c => coefOf(c.catalog_code, catMap) * qtyOf(c);
   const qtyPart = () => (qtyOk ? { qty: form.catalog_code ? qtyOf(form) : 1 } : {});
 
@@ -238,7 +240,7 @@ export default function SupportCases({ qtyOk, catalog, currentUser, employees, g
           <div><label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 4 }}>Phân loại</label>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {Object.entries(SUPPORT_CATEGORIES).map(([k, v]) => (
-                <button key={k} onClick={() => setForm(f => { const nextDepts = k === "datacenter" ? ["HT-NTS"] : ["HT-NTS", "QL-KTDL"]; const emp = (employees || []).find(e => e.id === f.eid); const nextChannels = SUPPORT_CHANNELS_BY_CATEGORY[k] || SUPPORT_CHANNELS_BY_CATEGORY.support; return { ...f, category: k, eid: emp && nextDepts.includes(emp.dept) ? f.eid : "", collab_eids: (f.collab_eids || []).filter(id => { const ce = (employees || []).find(x => x.id === id); return ce && nextDepts.includes(ce.dept); }), channel: nextChannels.includes(f.channel) ? f.channel : nextChannels[0] }; })} style={{ flex: "1 1 45%", padding: "8px 6px", border: "2px solid " + (form.category === k ? "#059669" : "#e5e7eb"), borderRadius: 8, background: form.category === k ? "#f0fdf4" : "#fff", cursor: "pointer", fontSize: 12.5 }}>{v.icon} {v.label}</button>
+                <button key={k} onClick={() => setForm(f => { const nextDepts = k === "datacenter" ? ["HT-NTS"] : ["HT-NTS", "QL-KTDL"]; const emp = (employees || []).find(e => e.id === f.eid); const nextChannels = SUPPORT_CHANNELS_BY_CATEGORY[k] || SUPPORT_CHANNELS_BY_CATEGORY.support; return { ...f, category: k, catalog_code: supportCatalog(catalog, k).some(i => i.code === f.catalog_code) ? f.catalog_code : null, eid: emp && nextDepts.includes(emp.dept) ? f.eid : "", collab_eids: (f.collab_eids || []).filter(id => { const ce = (employees || []).find(x => x.id === id); return ce && nextDepts.includes(ce.dept); }), channel: nextChannels.includes(f.channel) ? f.channel : nextChannels[0] }; })} style={{ flex: "1 1 45%", padding: "8px 6px", border: "2px solid " + (form.category === k ? "#059669" : "#e5e7eb"), borderRadius: 8, background: form.category === k ? "#f0fdf4" : "#fff", cursor: "pointer", fontSize: 12.5 }}>{v.icon} {v.label}</button>
               ))}
             </div>
           </div>
@@ -260,7 +262,7 @@ export default function SupportCases({ qtyOk, catalog, currentUser, employees, g
               {formEmployees.filter(e => e.id !== form.eid).length === 0 && <span style={{ fontSize: 12, color: "#9ca3af" }}>Không có nhân viên khác trong phạm vi phòng ban</span>}
             </div>
           </div>
-          <CatalogPicker items={catalog} dept={getEmp(form.eid)?.dept} value={form.catalog_code} inp={inp} onPick={it => setForm(f => ({ ...f, catalog_code: it?.code || null }))} />
+          <CatalogPicker items={formCatalog} current={catMap.get(form.catalog_code)} dept={getEmp(form.eid)?.dept} value={form.catalog_code} inp={inp} onPick={it => setForm(f => ({ ...f, catalog_code: it?.code || null }))} />
           {qtyOk && form.catalog_code && <QtyField value={form.qty} item={catMap.get(form.catalog_code)} inp={inp} onChange={qty => setForm(f => ({ ...f, qty }))} />}
           <div><label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 4 }}>Ngày xử lý</label><ViDate value={form.created} onChange={e => setForm(f => ({ ...f, created: e.target.value }))} style={inp} /></div>
           <div>

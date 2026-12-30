@@ -9,11 +9,11 @@ const GROUPS = ["N0", "N1", "N2", "N3", "N4", "N5"];
 const norm = s => String(s || "").toLowerCase();
 
 // Chọn SẢN PHẨM CHUẨN khi tạo việc: gắn hệ số quy đổi (tính điểm KPI theo khối lượng quy đổi).
-export function CatalogPicker({ items, dept, value, onPick, inp, initialQuery = "", noneLabel = "— Chưa chọn (chưa tính điểm KPI) —" }) {
+export function CatalogPicker({ items, current, dept, value, onPick, inp, initialQuery = "", noneLabel = "— Chưa chọn (chưa tính điểm KPI) —" }) {
   const [q, setQ] = useState(initialQuery);
   const groups = useMemo(() => catalogOptions(items, dept, q, deptLabel(dept)), [items, dept, q]), list = groups.flatMap(g => g.items);
   if (!items?.length) return null;
-  const cur = items.find(i => i.code === value);
+  const cur = items.find(i => i.code === value) || current; // current: mã đã gắn trước đây nhưng ngoài danh sách của form
   return (
     <div style={{ background: "#f8fafc", border: "1px solid #e5e7eb", borderRadius: 8, padding: "8px 10px" }}>
       <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 4 }}>📚 Sản phẩm trong Bảng KPI {cur && <b style={{ color: "#4338ca" }}>· hệ số {cur.coef}{cur.hours > 0 ? ` · ${String(cur.hours).replace(".", ",")} giờ` : ""}</b>}</div>
