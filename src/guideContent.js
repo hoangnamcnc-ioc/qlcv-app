@@ -43,7 +43,7 @@ export const GUIDE_SECTIONS = [
       { h: "Đổi mật khẩu" },
       { p: "Bấm biểu tượng 🔑 (góc trên) → nhập mật khẩu hiện tại và mật khẩu mới (tối thiểu 6 ký tự)." },
       { h: "Quên mật khẩu" },
-      { p: "Liên hệ Quản trị viên để được đặt lại mật khẩu về mặc định (abc123), sau đó tự đổi lại." },
+      { p: "Ở trang đăng nhập, bấm \"Quên mật khẩu?\", nhập tên đăng nhập rồi gửi yêu cầu. Mã đặt lại được gửi qua thư điện tử (nếu đơn vị đã cấu hình gửi thư và bạn đã khai thư) hoặc do Quản trị viên cấp. Có mã thì chọn \"Tôi đã có mã\", nhập mã và mật khẩu mới. Quản trị viên cấp mã ở 🔐 Tài khoản." },
       { h: "Tự động đăng xuất khi không thao tác" },
       { p: "Để bảo mật, nếu không thao tác gì (click, gõ phím, chạm, cuộn) trong 28 phút, hệ thống hiện popup cảnh báo đếm ngược 2 phút. Bấm \"Tiếp tục làm việc\" để ở lại phiên đăng nhập; nếu không phản hồi, hệ thống tự đăng xuất." },
     ]

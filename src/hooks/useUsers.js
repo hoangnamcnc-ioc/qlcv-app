@@ -1,5 +1,6 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { supabase } from "../supabase";
+import { passwordApi, passwordApiReady } from "../session";
 import { askConfirm, askPrompt, askAlert } from "../dialog";
 import { makeUsername, accountRoleFor } from "../accountName";
 
@@ -80,12 +81,33 @@ export default function useUsers({ users, setUsers, showToast, setSaving, curren
     setUsers(p => p.filter(u => u.id !== id));
     showToast("Đã xóa tài khoản");
   };
+  // Yêu cầu quên mật khẩu đang chờ (Quản trị viên): hỏi máy chủ lúc mở trang, mỗi 5 phút và khi mở hộp tài khoản
+  const [pwRequests, setPwRequests] = useState([]);
+  const isAdmin = currentUser?.role === "admin";
+  const loadPwRequests = async () => { const r = await passwordApi({ action: "list" }); if (r.ok) setPwRequests(r.items || []); };
+  useEffect(() => {
+    if (!isAdmin) return;
+    let on = true, t = null;
+    passwordApiReady().then(v => { if (v && on) { loadPwRequests(); t = setInterval(loadPwRequests, 300000); } });
+    return () => { on = false; clearInterval(t); setPwRequests([]); };
+  }, [isAdmin, userModal]);
+  const dismissPwRequest = async id => { const r = await passwordApi({ action: "dismiss", id }); if (r.ok) setPwRequests(p => p.filter(x => x.id !== id)); else showToast(r.error, "error"); };
+  // Máy chủ nội bộ: cấp MÃ dùng một lần, người dùng tự đặt mật khẩu mới. Nơi khác: giữ cách cũ (về abc123).
   const resetUserPwd = async u => {
+    if (await passwordApiReady()) {
+      if (!await askConfirm(`Cấp mã đặt lại mật khẩu cho "${u.full_name}"?\n\nMật khẩu hiện tại vẫn dùng được cho tới khi người đó nhập mã và đặt mật khẩu mới.`)) return;
+      const pass = await getAdminPass(); if (!pass) return;
+      const r = await passwordApi({ action: "issue", id: u.id, admin_password: pass });
+      if (!r.ok) { if (/mật khẩu/i.test(r.error || "")) adminPassRef.current = ""; showToast(r.error, "error"); return; }
+      setPwRequests(p => p.filter(x => x.id !== u.id));
+      await askAlert(`Mã đặt lại mật khẩu của ${r.name || r.username}\n\nTên đăng nhập: ${r.username}\nMã: ${r.code}\n\nHiệu lực 24 giờ, dùng một lần. Đọc trực tiếp cho đúng người.\nNgười đó mở trang đăng nhập → "Quên mật khẩu?" → "Tôi đã có mã".`);
+      return;
+    }
     if (!await askConfirm(`Đặt lại mật khẩu của "${u.full_name}" về mặc định (abc123)?`)) return;
     const { error } = await callAdmin("admin_reset_password", { p_id: u.id });
     if (error) { showToast("Lỗi đặt lại mật khẩu: " + (error.message || ""), "error"); return; }
     showToast(`Đã đặt lại mật khẩu của ${u.full_name} → abc123`);
   };
 
-  return { userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd, createAccountFor, createAccountsBulk };
+  return { userModal, setUserModal, userForm, setUserForm, userEditId, setUserEditId, submitUser, deleteUser, resetUserPwd, createAccountFor, createAccountsBulk, pwRequests, dismissPwRequest };
 }

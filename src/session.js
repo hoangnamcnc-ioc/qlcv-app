@@ -48,3 +48,14 @@ export const withToken = (baseUrl, realFetch = (...a) => fetch(...a)) => (input,
   const headers = new Headers(init.headers); headers.set("Authorization", "Bearer " + token);
   return fix(realFetch(input, { ...init, headers }));
 };
+// Quên mật khẩu (/api/password) — chỉ máy chủ nội bộ có; nơi khác trả trang web nên coi như không hỗ trợ
+const pw = async (init, ms = 20000) => {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try { const r = await fetch("/api/password", { ...init, signal: c.signal }); return (r.headers.get("content-type") || "").includes("json") ? await r.json() : null; }
+  catch { return null; } finally { clearTimeout(t); }
+};
+export const passwordApiReady = async () => (await pw({ method: "GET" }, 6000))?.enabled === true;
+export const passwordApi = async body => {
+  const t = readToken();
+  return (await pw({ method: "POST", headers: { "content-type": "application/json", ...(t ? { Authorization: "Bearer " + t } : {}) }, body: JSON.stringify(body) })) || { ok: false, error: "Chưa kết nối được máy chủ, hãy thử lại" };
+};
