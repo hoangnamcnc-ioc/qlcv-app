@@ -15,3 +15,7 @@ test("tìm không dấu, nhiều từ không cần liền nhau", () => {
   assert.deepEqual(codes(catalogOptions(items, "HT-NTS", "Sáng nhận")), ["CH.SK.001"]);
   assert.deepEqual(catalogOptions(items, "HT-NTS", "không có gì"), []);
 });
+test("mã hỗ trợ dùng chung nằm trong nhóm riêng và tìm được theo từ thường dùng", () => {
+  const g = catalogOptions([...items, { code: "CH.HT.001", name: "Hỗ trợ người dùng nhanh qua điện thoại, Zalo" }], "HT-NTS", "ho tro nguoi dung");
+  assert.deepEqual([g.length, g[0].label, codes(g)[0]], [1, "Dùng chung · Hỗ trợ người dùng, sự cố", "CH.HT.001"]);
+});
