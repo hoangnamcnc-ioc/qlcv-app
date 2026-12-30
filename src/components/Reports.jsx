@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import KpiBreakdown from "./KpiBreakdown";
 import RaterStats from "./RaterStats";
+import HoursTrial from "./HoursTrial";
 import { GRADING_START, GRADE_MINS } from "../constants";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from "recharts";
 import { DEPTS, DEPT_COLOR, deptLabel, VI_MONTHS, STATUS } from "../constants";
@@ -12,7 +13,7 @@ const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 // Vì sao chưa đủ điều kiện: thiếu SỐ VIỆC đến hạn, hay đủ việc nhưng tổng khối lượng quy đổi còn thấp
 const whyNotEligible = e => (e.count ?? 0) < (e.needCount ?? 5) ? `cần ≥ ${e.needCount ?? 5} việc đã đến hạn, hiện ${e.count ?? 0}` : `khối lượng quy đổi cần ≥ ${e.needWeight}, hiện ${e.resolved ?? e.resolvedW ?? 0}`;
-export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow,
+export default function Reports({ trial, hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow,
   isMobile, inp,
   repTab, setRepTab,
   repMonth, setRepMonth, repYear, setRepYear,
@@ -32,12 +33,13 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", gap: 8, background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: 8, overflowX: "auto" }}>
-        {[...(myEid?[["me","👤 Kết quả của tôi"]]:[]),["monthly","📅 Tháng"],["leaderboard","🏆 Xếp hạng"],["catalog","📋 Danh mục việc"],["late_reasons","📊 Nguyên nhân trễ"],["extensions","📅 Gia hạn"],["rejected","🚫 Việc tự tạo bị từ chối"],...(canExec?[["grading","📑 Xếp loại"],["exec","🏛️ Điều hành"],["kq_nv","📄 KQ nhiệm vụ"]]:[])].map(([id, label]) => (
+        {[...(myEid?[["me","👤 Kết quả của tôi"]]:[]),["monthly","📅 Tháng"],["leaderboard","🏆 Xếp hạng"],...(trial?[["hours","🧪 Điểm theo giờ"]]:[]),["catalog","📋 Danh mục việc"],["late_reasons","📊 Nguyên nhân trễ"],["extensions","📅 Gia hạn"],["rejected","🚫 Việc tự tạo bị từ chối"],...(canExec?[["grading","📑 Xếp loại"],["exec","🏛️ Điều hành"],["kq_nv","📄 KQ nhiệm vụ"]]:[])].map(([id, label]) => (
           <button key={id} onClick={() => setRepTab(id)} style={{ flex: 1, padding: "7px 8px", border: "none", borderRadius: 7, background: repTab === id ? "#4f46e5" : "transparent", color: repTab === id ? "#fff" : "#6b7280", cursor: "pointer", fontSize: isMobile ? 11 : 13, fontWeight: repTab === id ? 600 : 400, whiteSpace: "nowrap" }}>{label}</button>
         ))}
       </div>
 
       {repTab === "grading" && canExec && <GradingTab key={`${GRADING_START.year}-${GRADING_START.month}-${GRADE_MINS.excellent}-${GRADE_MINS.good}-${GRADE_MINS.pass}`} isMobile={isMobile} inp={inp} monthlyScores={monthlyScores} hoursInfo={hoursInfo} kpiLeave={kpiLeave} kpiGlobal={kpiGlobal} leftEids={leftEids} empNow={empNow} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} />}
+      {repTab === "hours" && trial && <HoursTrial {...trial} currentUser={currentUser} hoursInfo={hoursInfo} annualHours={kpiGlobal?.annualHours || 1888} leave={kpiLeave} month={repMonth} setMonth={setRepMonth} year={repYear} setYear={setRepYear} inp={inp} />}
       {repTab === "exec" && canExec && <ExecTab isMobile={isMobile} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} overloadThreshold={overloadThreshold} approverOf={approverOf} hideApprovers={hideApprovers} />}
       {repTab === "kq_nv" && canExec && <TaskResultReportTab inp={inp} computed={computed} getEmp={getEmp} currentUser={currentUser} />}
       {repTab === "catalog" && <CatalogTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} />}

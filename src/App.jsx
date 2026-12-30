@@ -1191,6 +1191,7 @@ export default function App() {
           {/* REPORTS */}
           {view==="reports"&&(
             <Reports
+              trial={isLeaderUser(currentUser?.role)?{employees,managerRoles:MANAGER_EMP_ROLES,calcMonthPerf,managerPerf}:null}
               leftEids={(employees||[]).filter(e=>e.left_at).map(e=>e.id)}
               empNow={Object.fromEntries((employees||[]).map(e=>[e.id,{name:e.name,dept:e.dept,isMgr:MANAGER_EMP_ROLES.includes(e.role)}]))}
               isMobile={isMobile} inp={inp}
