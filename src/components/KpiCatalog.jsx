@@ -3,6 +3,7 @@ import { DIFFICULTY_CRITERIA, difficultyCoef, STANDARD_POINT } from "../kpiFrame
 import { DEPTS, deptLabel } from "../constants";
 import { askConfirm } from "../dialog";
 import { vnNum, estCoef, taskPreview } from "../taskKpi";
+import { catalogOptions } from "../catalogPick";
 
 const GROUPS = ["N0", "N1", "N2", "N3", "N4", "N5"];
 const norm = s => String(s || "").toLowerCase();
@@ -10,7 +11,7 @@ const norm = s => String(s || "").toLowerCase();
 // Chọn SẢN PHẨM CHUẨN khi tạo việc: gắn hệ số quy đổi (tính điểm KPI theo khối lượng quy đổi).
 export function CatalogPicker({ items, dept, value, onPick, inp, initialQuery = "", noneLabel = "— Chưa chọn (chưa tính điểm KPI) —" }) {
   const [q, setQ] = useState(initialQuery);
-  const list = useMemo(() => (items || []).filter(i => i.active !== false && (!i.dept || i.dept === dept) && (!q || norm(i.code + " " + i.name + " " + i.output).includes(norm(q)))).slice(0, 80), [items, dept, q]);
+  const groups = useMemo(() => catalogOptions(items, dept, q, deptLabel(dept)), [items, dept, q]), list = groups.flatMap(g => g.items);
   if (!items?.length) return null;
   const cur = items.find(i => i.code === value);
   return (
@@ -20,8 +21,9 @@ export function CatalogPicker({ items, dept, value, onPick, inp, initialQuery = 
       <select value={value || ""} onChange={e => onPick(items.find(i => i.code === e.target.value) || null)} style={inp}>
         <option value="">{noneLabel}</option>
         {cur && !list.some(i => i.code === cur.code) && <option value={cur.code}>{cur.code} · {cur.name} (hệ số {cur.coef})</option>}
-        {list.map(i => <option key={i.code} value={i.code}>{i.code} · {i.name.slice(0, 70)} (hệ số {i.coef})</option>)}
+        {groups.map(g => <optgroup key={g.label} label={`${g.label} (${g.items.length})`}>{g.items.map(i => <option key={i.code} value={i.code}>{i.code} · {i.name.slice(0, 70)} (hệ số {i.coef})</option>)}</optgroup>)}
       </select>
+      <div style={{ fontSize: 11.5, color: list.length ? "#6b7280" : "#b45309", marginTop: 4 }}>{list.length ? `${list.length} sản phẩm${q ? " khớp từ khóa" : ""}. ` : "Không có sản phẩm nào khớp, thử từ khóa ngắn hơn. "}{!dept && "Chọn người thực hiện để hiện thêm mã riêng của phòng."}</div>
     </div>
   );
 }
