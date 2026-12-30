@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import KpiBreakdown from "./KpiBreakdown";
 import RaterStats from "./RaterStats";
 import HoursTrial from "./HoursTrial";
+import HoursCard from "./HoursCard";
 import { GRADING_START, GRADE_MINS } from "../constants";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from "recharts";
 import { DEPTS, DEPT_COLOR, deptLabel, VI_MONTHS, STATUS } from "../constants";
@@ -13,7 +14,7 @@ const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 // Vì sao chưa đủ điều kiện: thiếu SỐ VIỆC đến hạn, hay đủ việc nhưng tổng khối lượng quy đổi còn thấp
 const whyNotEligible = e => (e.count ?? 0) < (e.needCount ?? 5) ? `cần ≥ ${e.needCount ?? 5} việc đã đến hạn, hiện ${e.count ?? 0}` : `khối lượng quy đổi cần ≥ ${e.needWeight}, hiện ${e.resolved ?? e.resolvedW ?? 0}`;
-export default function Reports({ trial, hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow,
+export default function Reports({ myHoursOf, holidays, trial, hoursInfo, kpiLeave, kpiGlobal, leftEids, empNow,
   isMobile, inp,
   repTab, setRepTab,
   repMonth, setRepMonth, repYear, setRepYear,
@@ -39,13 +40,13 @@ export default function Reports({ trial, hoursInfo, kpiLeave, kpiGlobal, leftEid
       </div>
 
       {repTab === "grading" && canExec && <GradingTab key={`${GRADING_START.year}-${GRADING_START.month}-${GRADE_MINS.excellent}-${GRADE_MINS.good}-${GRADE_MINS.pass}`} isMobile={isMobile} inp={inp} monthlyScores={monthlyScores} hoursInfo={hoursInfo} kpiLeave={kpiLeave} kpiGlobal={kpiGlobal} leftEids={leftEids} empNow={empNow} snapshotMonth={snapshotMonth} syncManagerSnapshots={syncManagerSnapshots} currentUser={currentUser} />}
-      {repTab === "hours" && trial && <HoursTrial {...trial} currentUser={currentUser} approverOf={approverOf} annualHours={kpiGlobal?.annualHours || 1888} leave={kpiLeave} month={repMonth} setMonth={setRepMonth} year={repYear} setYear={setRepYear} inp={inp} />}
+      {repTab === "hours" && trial && <HoursTrial {...trial} holidays={holidays} currentUser={currentUser} approverOf={approverOf} annualHours={kpiGlobal?.annualHours || 1888} leave={kpiLeave} month={repMonth} setMonth={setRepMonth} year={repYear} setYear={setRepYear} inp={inp} />}
       {repTab === "exec" && canExec && <ExecTab isMobile={isMobile} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} overloadThreshold={overloadThreshold} approverOf={approverOf} hideApprovers={hideApprovers} />}
       {repTab === "kq_nv" && canExec && <TaskResultReportTab inp={inp} computed={computed} getEmp={getEmp} currentUser={currentUser} />}
       {repTab === "catalog" && <CatalogTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} />}
       {repTab === "extensions" && <ExtensionsTab isMobile={isMobile} inp={inp} computed={computed} getEmp={getEmp} setModal={setModal} loadComments={loadComments} />}
       {repTab === "rejected" && <RejectedCreateTab isMobile={isMobile} inp={inp} rows={rejectedCreateTasks} getEmp={getEmp} setModal={setModal} loadComments={loadComments} />}
-      {repTab === "me" && myEid && <MeTab isMobile={isMobile} inp={inp} myEid={myEid} repEmpData={repEmpData} managerBoard={managerBoard} leaderboard={leaderboard} managerLeaderboard={managerLeaderboard} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} rankYear={rankYear} onWhy={setWhyEmp} onWhyMgr={setWhyMgr} onWhyYear={setWhyYear} />}
+      {repTab === "me" && myEid && <MeTab hours={myHoursOf?.(repYear, repMonth)} isMobile={isMobile} inp={inp} myEid={myEid} repEmpData={repEmpData} managerBoard={managerBoard} leaderboard={leaderboard} managerLeaderboard={managerLeaderboard} repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear} rankYear={rankYear} onWhy={setWhyEmp} onWhyMgr={setWhyMgr} onWhyYear={setWhyYear} />}
 
       {repTab === "monthly" && (<>
         <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -561,7 +562,7 @@ function ExtensionsTab({ isMobile, inp, computed, getEmp, setModal, loadComments
 
 // ── Tab "KẾT QUẢ CỦA TÔI": mọi người đều thấy điểm & xếp hạng của CHÍNH MÌNH đặt cạnh mặt bằng chung
 // (để tự đối chiếu/so sánh). Không giới hạn quyền — chỉ là lối tắt tới dữ liệu của riêng người đang xem.
-function MeTab({ isMobile, inp, myEid, repEmpData = [], managerBoard = [], leaderboard = [], managerLeaderboard = [], repMonth, setRepMonth, repYear, setRepYear, rankYear, onWhy, onWhyMgr, onWhyYear }) {
+function MeTab({ hours, isMobile, inp, myEid, repEmpData = [], managerBoard = [], leaderboard = [], managerLeaderboard = [], repMonth, setRepMonth, repYear, setRepYear, rankYear, onWhy, onWhyMgr, onWhyYear }) {
   const asMgr = managerBoard.find(e => e.id === myEid);   // nếu là Trưởng/Phó phòng: dùng bảng điều hành
   const me = asMgr || repEmpData.find(e => e.id === myEid);
   const isMgr = !!asMgr;
@@ -592,6 +593,7 @@ function MeTab({ isMobile, inp, myEid, repEmpData = [], managerBoard = [], leade
         {me && <span style={{ fontSize: 13, color: "#6b7280" }}>{me.name} · {deptLabel(me.dept)}{isMgr ? " · Điều hành" : ""}</span>}
       </div>
 
+      <HoursCard info={hours} title={`Giờ công ${VI_MONTHS[repMonth]}/${repYear} của tôi`} />
       {!me ? (
         <div style={{ ...card, color: "#9ca3af", fontSize: 13 }}>Bạn chưa có nhiệm vụ nào trong {VI_MONTHS[repMonth]}/{repYear} để tính kết quả. Chọn tháng khác để xem.</div>
       ) : (

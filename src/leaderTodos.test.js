@@ -33,8 +33,8 @@ test("đã chấm đủ thì không còn nhắc; chốt sổ & đề xuất ch�
   assert.ok(!sealed.some(x => x.key === "seal"));
 });
 test("nhắc bước thiếu hạn và nhân viên chưa có việc", () => {
-  const k = Object.fromEntries(leaderTodos({ ...base, role: "manager", projNoDate: 2, otherNoDate: 1, noWork: 3 }).map(x => [x.key, x.count]));
-  assert.deepEqual([k.projnodate, k.othernodate, k.nowork], [2, 1, 3]);
+  const k = Object.fromEntries(leaderTodos({ ...base, role: "manager", projNoDate: 2, otherNoDate: 1, noWork: 3, underHours: 4 }).map(x => [x.key, x.count]));
+  assert.deepEqual([k.projnodate, k.othernodate, k.nowork, k.hours], [2, 1, 3, 4]);
 });
 test("tháng 1: tháng trước là tháng 12 năm trước", () => {
   const t = leaderTodos({ ...base, role: "director", now: new Date(2027, 0, 8) });

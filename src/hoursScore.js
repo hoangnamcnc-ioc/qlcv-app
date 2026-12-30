@@ -33,7 +33,7 @@ export function monthShares(from, to, holidays = []) {
 // items: [{ hours, estimated, from, deadline, finished (ngày xong hoặc null), done, waiting (đã gửi, chờ duyệt), progress }] → giờ của tháng ym.
 // Việc chưa đến hạn mà kéo sang tháng sau: ghi nhận theo % tiến độ, tính dồn từ tháng đầu. Đã gửi mà lãnh đạo chưa duyệt: coi như đã làm xong.
 export function spreadHours(items, ym, holidays = []) {
-  let assigned = 0, done = 0, est = 0, multi = 0;
+  let assigned = 0, done = 0, est = 0, multi = 0, waiting = 0;
   for (const t of items) {
     const s = monthShares(t.from, (t.done && t.finished) || t.deadline, holidays), part = s[ym];
     if (!part) continue;
@@ -41,9 +41,9 @@ export function spreadHours(items, ym, holidays = []) {
     const before = keys.filter(k => k < ym).reduce((a, k) => a + s[k], 0);
     const cum = t.done || t.waiting ? 1 : t.deadline.slice(0, 7) > ym ? clamp01((Number(t.progress) || 0) / 100) : 0;
     const d = t.hours * Math.max(0, Math.min(part, cum - before));
-    assigned += t.hours * part; done += d; if (t.estimated) est += d;
+    assigned += t.hours * part; done += d; if (t.estimated) est += d; if (t.waiting) waiting += d;
   }
-  return { assigned: r1(assigned), done: r1(done), estimatedPct: done ? Math.round(est / done * 100) : 0, multi };
+  return { assigned: r1(assigned), done: r1(done), waiting: r1(waiting), estimatedPct: done ? Math.round(est / done * 100) : 0, multi };
 }
 // Vì sao thiếu giờ: "assign" = chưa được giao đủ · "finish" = giao đủ nhưng chưa hoàn thành đủ · "both" = chưa được giao đủ và phần được giao cũng chưa xong · "" = đủ giờ
 export const shortCause = (assigned, done, target) => (done >= target ? "" : assigned >= target ? "finish" : done >= assigned ? "assign" : "both");
@@ -66,3 +66,23 @@ export function execTrial(depts, approval, common = null, evalWeight = 70) {
   const evalPct = result == null ? null : staff.length ? result * (1 - EXEC_HOURS_SHARE) + enough / staff.length * 100 * EXEC_HOURS_SHARE : result;
   return { result: result == null ? null : Math.round(result), enough, staff: staff.length, approval, provisional: common == null, trial: hoursAdjusted({ evalPct, common, evalWeight }, approvalFactor(approval)) };
 }
+
+// ── MỨC ĐẠT GIỜ CÔNG so với phần tháng đã qua (để nhắc sớm, không báo đỏ oan giữa tháng) ──
+// Phần tháng đã qua = số ngày làm việc trước hôm nay ÷ số ngày làm việc của tháng. Tháng cũ = 1, tháng sau = 0.
+export function monthPace(ym, todayYmd, holidays = []) {
+  if (ym < todayYmd.slice(0, 7)) return 1;
+  if (ym > todayYmd.slice(0, 7)) return 0;
+  let all = 0, past = 0;
+  for (let t = ms(ym + "-01"); ; t += DAY) { const d = new Date(t).toISOString().slice(0, 10); if (d.slice(0, 7) !== ym) break; if (isOffDay(d, holidays)) continue; all++; if (d < todayYmd) past++; }
+  return all ? past / all : 1;
+}
+export const HOURS_LEVEL = { enough: ["Đã đủ giờ", "#15803d", "#dcfce7"], early: ["Mới đầu tháng", "#4b5563", "#f3f4f6"], on: ["Đúng tiến độ", "#15803d", "#dcfce7"], slow: ["Hơi chậm", "#92400e", "#fef3c7"], short: ["Thiếu giờ", "#b91c1c", "#fee2e2"] };
+export const EARLY_PACE = 0.25; // chưa qua 1/4 tháng thì chưa đánh giá
+// h = { assigned, done }; target = giờ chuẩn của tháng. underAssigned: giờ được giao chưa bằng phần tháng đã qua.
+export function hoursStatus(h, target, pace) {
+  const due = target * pace, left = r1(Math.max(0, target - h.done));
+  const level = h.done >= target ? "enough" : pace < EARLY_PACE ? "early" : pace >= 1 ? "short" : h.done >= due * 0.9 ? "on" : h.done >= due * 0.6 ? "slow" : "short";
+  return { level, left, doing: r1(Math.max(0, h.assigned - h.done)), needMore: r1(Math.max(0, target - h.assigned)), pct: target > 0 ? Math.round(h.done / target * 100) : 100, underAssigned: pace >= EARLY_PACE && h.assigned < Math.min(target, due) };
+}
+// Nhắc nhân viên từ ngày 15 và từ ngày 25: trả về mốc đang có hiệu lực (0 = chưa tới lúc nhắc).
+export const remindMark = (day, level) => (["slow", "short"].includes(level) ? (day >= 25 ? 25 : day >= 15 ? 15 : 0) : 0);

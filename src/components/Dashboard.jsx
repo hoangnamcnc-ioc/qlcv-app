@@ -4,6 +4,7 @@ import { DEPT_COLOR, deptLabel, isRankable, isActive, ROLE_COLORS, FULL_ACCESS, 
 import { fmtDate, yearOptions } from "../helpers";
 import { RoleBadge, OverloadPopup } from "./ui";
 import OverdueActions from "./OverdueActions";
+import HoursCard from "./HoursCard";
 import { myAttentionList, escalatedList } from "../taskNudge";
 import { ViDate } from "./ViDate";
 
@@ -20,7 +21,7 @@ export default function Dashboard({
   setView, setFDept,
   setModal, loadComments,
   getEmp, todayStr, onReassign, pendingProfileId, onProfileOpened,
-  attentionTasks = [], onCompleteRequest, openExtRequestModal, setLateReasonFn, nudgeTask,
+  myHours, attentionTasks = [], onCompleteRequest, openExtRequestModal, setLateReasonFn, nudgeTask,
 }) {
   // Nhân viên (staff) chỉ thấy việc của mình → ẩn các khối mang tính điều hành/toàn phòng
   // (thống kê tổng, biểu đồ phòng ban, cảnh báo quá tải, quản lý nhiệm vụ định kỳ) cho gọn và tránh trùng lặp.
@@ -83,6 +84,7 @@ export default function Dashboard({
         <ViDate value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ padding: "6px 8px", border: "1px solid #d1d5db", borderRadius: 7, fontSize: 12 }} />
         {(dateFrom || dateTo) && <button onClick={() => { setDateFrom(""); setDateTo(""); }} style={{ padding: "5px 10px", border: "1px solid #d1d5db", borderRadius: 7, background: "#f9fafb", cursor: "pointer", fontSize: 12, color: "#6b7280" }}>✕ Bỏ lọc</button>}
       </div>
+      <HoursCard info={myHours} title="Giờ công tháng này của tôi" />
       <OverdueActions mine={attMine} escalated={attEsc} myEid={myEid} todayStr={todayStr} isMobile={isMobile} getEmp={getEmp}
         onDone={onCompleteRequest} onExtend={openExtRequestModal} onReason={setLateReasonFn} onNudge={nudgeTask}
         onOpen={t => { setModal(t); loadComments && loadComments(t.id); }} />

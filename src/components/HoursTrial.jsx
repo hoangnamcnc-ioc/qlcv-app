@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { DEPTS, VI_MONTHS, FULL_ACCESS, EXEC_ROLES, isRankable, wasActiveIn, deptLabel, DEPT_COLOR, GRADE_MINS } from "../constants";
-import { yearOptions } from "../helpers";
+import { yearOptions, toLocalYMD } from "../helpers";
 import { gradeFor } from "../kpiFramework";
 import { empLevel } from "../approvalRules";
 import { monthNormHours } from "../workHours";
-import { staffTrial, managerTrial, execTrial, TARGET_CHOICES, DEFAULT_TARGET_PCT } from "../hoursScore";
+import { staffTrial, managerTrial, execTrial, monthPace, hoursStatus, HOURS_LEVEL, TARGET_CHOICES, DEFAULT_TARGET_PCT } from "../hoursScore";
 
 const vn = x => String(Math.round(x * 10) / 10).replace(".", ",");
 const GRADE = { excellent: "Xuất sắc", good: "Tốt", pass: "Hoàn thành", fail: "Không hoàn thành" };
@@ -18,7 +18,7 @@ const slowNote = a => (a?.total ? `duyệt chậm ${a.slow}/${a.total}` : "chưa
 const mgrNote = r => (r.head ? `${r.enough}/${r.staff} nhân viên được giao đủ giờ` : r.trial == null ? "chưa có việc phụ trách có kết quả" : `${r.count} việc phụ trách có kết quả`) + ` · ${slowNote(r.approval)}`;
 
 // CHẠY THỬ: điểm hiện hành và điểm theo giờ đặt cạnh nhau. Chỉ để tham khảo, không ghi vào sổ điểm.
-export default function HoursTrial({ employees, users, managerRoles, currentUser, calcMonthPerf, managerPerf, trialData, approverOf, annualHours, leave, month, setMonth, year, setYear, inp }) {
+export default function HoursTrial({ employees, users, managerRoles, currentUser, calcMonthPerf, managerPerf, trialData, approverOf, holidays, annualHours, leave, month, setMonth, year, setYear, inp }) {
   const [pct, setPct] = useState(DEFAULT_TARGET_PCT);
   const myDept = (employees || []).find(e => e.id === currentUser?.employee_id)?.dept;
   const full = FULL_ACCESS.includes(currentUser?.role);
@@ -41,17 +41,19 @@ export default function HoursTrial({ employees, users, managerRoles, currentUser
     });
     return { data: data.filter(x => x.staff.length || x.mgr.length), execs };
   }, [employees, users, full, myDept, year, month, pct, calcMonthPerf, managerPerf, trialData, approverOf, leave, annualHours, managerRoles, ym]);
+  const pace = monthPace(ym, toLocalYMD(new Date()), holidays), at = useMemo(() => new Date(), [trialData]); // eslint-disable-line react-hooks/exhaustive-deps
+  const level = r => hoursStatus(r, r.target, pace).level;
   const all = data.flatMap(x => x.staff), short = all.filter(r => r.cause), done = all.reduce((s, r) => s + r.done, 0);
   const est = done ? Math.round(all.reduce((s, r) => s + r.done * r.estimatedPct, 0) / done) : 0;
   const box = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10 };
 
   const exportCsv = () => {
     const q = v => `"${String(v ?? "").replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
-    const lines = [["Phòng", "Họ tên", "Giờ được giao", "Giờ hoàn thành", "Giờ chuẩn", "Đạt giờ chuẩn", "Điểm hiện hành", "Điểm theo giờ", "Xếp loại theo giờ", "Nhận xét"]];
-    for (const r of execs) lines.push(["Ban Giám đốc", `${r.e.name} (${r.e.role})`, "", "", "", "", "", r.trial, gr(r.trial), `${r.scope}; kết quả phòng ${r.result ?? "chưa có"}; ${r.enough}/${r.staff} nhân viên đủ giờ; ${slowNote(r.approval)}`]);
+    const lines = [["Phòng", "Họ tên", "Giờ được giao", "Giờ hoàn thành", "Giờ chuẩn", "Đạt giờ chuẩn", "Điểm hiện hành", "Điểm theo giờ", "Xếp loại theo giờ", "Mức đạt giờ", "Nhận xét"]];
+    for (const r of execs) lines.push(["Ban Giám đốc", `${r.e.name} (${r.e.role})`, "", "", "", "", "", r.trial, gr(r.trial), "", `${r.scope}; kết quả phòng ${r.result ?? "chưa có"}; ${r.enough}/${r.staff} nhân viên đủ giờ; ${slowNote(r.approval)}`]);
     for (const x of data) {
-      for (const r of x.mgr) lines.push([x.d, `${r.e.name} (${r.e.role})`, "", "", "", "", r.official, r.trial, gr(r.trial), mgrNote(r)]);
-      for (const r of x.staff) lines.push([x.d, r.e.name, vn(r.assigned), vn(r.done), vn(r.target), `${Math.round(r.fill * 100)}%`, r.official, r.trial, staffGrade(r), staffNote(r)]);
+      for (const r of x.mgr) lines.push([x.d, `${r.e.name} (${r.e.role})`, "", "", "", "", r.official, r.trial, gr(r.trial), "", mgrNote(r)]);
+      for (const r of x.staff) lines.push([x.d, r.e.name, vn(r.assigned), vn(r.done), vn(r.target), `${Math.round(r.fill * 100)}%`, r.official, r.trial, staffGrade(r), HOURS_LEVEL[level(r)][0], staffNote(r)]);
     }
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.map(q).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
     a.download = `Diem_theo_gio_chay_thu_${ym}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -75,7 +77,8 @@ export default function HoursTrial({ employees, users, managerRoles, currentUser
         <select aria-label="Năm" value={year} onChange={e => setYear(Number(e.target.value))} style={{ ...inp, width: 90, padding: "6px 10px" }}>{yearOptions(2024).map(y => <option key={y} value={y}>{y}</option>)}</select>
         <label>Mốc đủ giờ: <select value={pct} onChange={e => setPct(Number(e.target.value))} style={{ ...inp, width: "auto", padding: "6px 10px" }}>{TARGET_CHOICES.map(p => <option key={p} value={p}>{p}% định mức ({vn(annualHours / 12 * p / 100)} giờ)</option>)}</select></label>
         <button onClick={exportCsv} style={{ padding: "7px 12px", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", cursor: "pointer", fontSize: 12.5 }}>📤 Xuất CSV</button>
-        <span style={{ color: "#6b7280" }}>{all.length - short.length}/{all.length} nhân viên đủ giờ · {all.filter(r => r.assignRatio < 1).length} người chưa được giao đủ việc</span>
+        <span style={{ color: "#6b7280" }}>{all.length - short.length}/{all.length} nhân viên đủ giờ · {all.filter(r => r.assignRatio < 1).length} người chưa được giao đủ việc{pace > 0 && pace < 1 ? ` · đã qua ${Math.round(pace * 100)}% số ngày làm việc` : ""}</span>
+        <span style={{ ...sub, marginLeft: "auto" }}>🔄 Số liệu lúc {at.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}, tự làm mới mỗi 5 phút</span>
       </div>
       {est > 30 && <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10, padding: "10px 16px", fontSize: 12.5, color: "#92400e" }}>⚠️ {est}% số giờ là <b>ước tính</b> từ hệ số vì mã KPI chưa có giờ thật. Nhập giờ ở Quản lý nhân sự → Danh mục sản phẩm trước khi dựa vào bảng này để quyết định.</div>}
       {execs.length > 0 && <div style={{ ...box, overflowX: "auto" }}>
@@ -92,7 +95,7 @@ export default function HoursTrial({ employees, users, managerRoles, currentUser
             {head(["Họ tên", "Giờ được giao", "Hoàn thành / giờ chuẩn", "Đạt", "Điểm hiện hành", "Điểm theo giờ", "Nhận xét"])}
             <tbody>
               {x.mgr.map(r => <tr key={r.e.id} style={{ borderTop: "1px solid #f3f4f6", background: "#faf5ff" }}><td style={td}><b>{r.e.name}</b><div style={sub}>{r.e.role}</div></td><td style={td} colSpan={2}>{r.head ? "Kết quả phòng × mức giao đủ việc" : "Phần việc phụ trách"}</td><td style={td}>{r.head ? `${Math.round(r.ratio * 100)}%` : "—"}</td><td style={td}><Score s={r.official} /></td><td style={td}><Score s={r.trial} /></td><td style={td}>{mgrNote(r)}</td></tr>)}
-              {x.staff.map(r => <tr key={r.e.id} style={{ borderTop: "1px solid #f3f4f6" }}><td style={td}>{r.e.name}</td><td style={td}>{vn(r.assigned)}</td><td style={td}>{vn(r.done)} / {vn(r.target)}</td><td style={td}>{Math.round(r.fill * 100)}%</td><td style={td}><Score s={r.official} /></td><td style={td}><Score s={r.trial} note={staffGrade(r)} /></td><td style={{ ...td, color: CAUSE[r.cause][1] }}>{staffNote(r)}</td></tr>)}
+              {x.staff.map(r => <tr key={r.e.id} style={{ borderTop: "1px solid #f3f4f6" }}><td style={td}>{r.e.name}</td><td style={td}>{vn(r.assigned)}</td><td style={td}>{vn(r.done)} / {vn(r.target)}</td><td style={td}>{Math.round(r.fill * 100)}%<div style={{ fontSize: 11.5, fontWeight: 600, color: HOURS_LEVEL[level(r)][1] }}>{HOURS_LEVEL[level(r)][0]}</div></td><td style={td}><Score s={r.official} /></td><td style={td}><Score s={r.trial} note={staffGrade(r)} /></td><td style={{ ...td, color: CAUSE[r.cause][1] }}>{staffNote(r)}</td></tr>)}
             </tbody>
           </table>
         </div>

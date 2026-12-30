@@ -15,6 +15,9 @@ const MyQueue = lazy(()=>import("./MyQueue"));
 const Chat = lazy(()=>import("./Chat"));
 import KpiNotice from "./components/KpiNotice";
 import { leaderTodos, isLeaderUser } from "./leaderTodos";
+import { staffTrial, monthPace, hoursStatus, remindMark } from "./hoursScore";
+import { monthNormHours } from "./workHours";
+import HoursCard from "./components/HoursCard";
 import { DialogHost } from "./dialog";
 import { CatalogPicker, TaskKpiFields, QtyField } from "./components/KpiCatalog";
 import { catalogMap, withCoef, hasCoef } from "./catalogCoef";
@@ -735,6 +738,27 @@ export default function App() {
     if(isTopDocUser)return docsForNotif.filter(d=>(d.type==="den"||d.type==="incoming")&&parseJSON(d.forwards,[]).length===0&&!d.task_id).length;
     return myPendingDocForwards.length;
   },[docsForNotif,currentUser,isTopDocUser,myPendingDocForwards]);
+  // Đang mở bảng Điểm theo giờ: tự làm mới số liệu mỗi 5 phút (chỉ khi tab đang hiện)
+  useEffect(()=>{
+    if(!currentUser||view!=="reports"||repTab!=="hours")return;
+    const iv=setInterval(()=>{if(document.visibilityState==="visible"&&Date.now()-lastLoadRef.current>=300000)loadAllData(true);},30000);
+    return()=>clearInterval(iv);
+  },[currentUser,view,repTab]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ── GIỜ CÔNG tháng của 1 nhân viên so với giờ chuẩn (chạy thử, hoursScore.js); null nếu người đó không tính giờ (lãnh đạo, khoán) ──
+  const empHoursOf=(eid,y,m0)=>{
+    const e=(employees||[]).find(x=>x.id===eid);
+    if(!e||!isRankable(e)||MANAGER_EMP_ROLES.includes(e.role)||!wasActiveIn(e,y,m0+1))return null;
+    const ym=`${y}-${String(m0+1).padStart(2,"0")}`,h=trialData.hours(eid,ym),pace=monthPace(ym,toLocalYMD(new Date()),holidays);
+    const s=staffTrial(calcMonthPerf(eid,y,m0),h,monthNormHours(kpiGlobal?.annualHours||1888,kpiLeave?.[ym]?.[eid]));
+    return{...hoursStatus(h,s.target,pace),...h,target:s.target,trial:s.trial,official:s.official,pace,past:pace>=1};
+  };
+  const myHours=useMemo(()=>{const n=new Date();return currentUser?.employee_id?empHoursOf(currentUser.employee_id,n.getFullYear(),n.getMonth()):null;},[currentUser,employees,trialData,kpiLeave,kpiGlobal,holidays]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nhắc từ ngày 15 và 25 nếu đang chậm; bấm "Đã xem" thì thôi nhắc tới mốc sau.
+  const hoursMark=myHours?remindMark(new Date().getDate(),myHours.level):0;
+  const hoursSeenKey=`qlcv_gio_${currentUser?.employee_id}_${toLocalYMD(new Date()).slice(0,7)}_${hoursMark}`;
+  const [hoursSeen,setHoursSeen]=useState("");
+  const hoursRemind=hoursMark>0&&hoursSeen!==hoursSeenKey&&!localStorage.getItem(hoursSeenKey);
+  const markHoursSeen=()=>{try{localStorage.setItem(hoursSeenKey,"1");}catch{}setHoursSeen(hoursSeenKey);};
   // ── Việc LÃNH ĐẠO cần thực hiện (Trưởng/Phó phòng, Ban Giám đốc, Admin): nhắc khi đăng nhập ──
   const leaderTodoItems=useMemo(()=>{
     if(!currentUser||!employees||!isLeaderUser(currentUser.role))return [];
@@ -752,20 +776,21 @@ export default function App() {
     const noDate=(rows,k)=>(rows||[]).filter(p=>!p.locked&&!p.pending_create&&!p.create_rejected).reduce((n,p)=>n+parseJSON(p.steps,[]).filter(s=>s.lead_eid&&!s[k]&&s.status!=="skipped"&&(k==="deadline"||s.status!=="done")&&(full||(me&&getEmp(s.lead_eid)?.dept===me.dept))).length,0);
     const projNoDate=noDate(projectsForScoring,"end"),otherNoDate=noDate(otherTasks,"deadline");
     const noWork=employees.filter(e=>scope(e)&&isAssignable(e)&&!MANAGER_EMP_ROLES.includes(e.role)&&!(loadInfo(e.id,now.getFullYear(),now.getMonth(),true).load>0)).length;
+    const underHours=employees.filter(e=>scope(e)&&isAssignable(e)).filter(e=>{const h=empHoursOf(e.id,now.getFullYear(),now.getMonth());return h&&h.assigned>0&&h.underAssigned;}).length; // người chưa có việc nào đã nằm ở noWork
     const projSteps=stepNo(projectsForScoring),otherSteps=stepNo(otherTasks);
     return leaderTodos({role:currentUser.role,me,employees,kpiCommon,monthlyScores,now,inGradingScope,
       counts:{approve:myPendingTaskApprovals.length,createApprove:myPendingCreateApprovals?.length||0,ext:myPendingExtRequests.length,unrated:unratedTasks.length,overdue:(computed||[]).filter(t=>!t.deleted&&t.status==="overdue").length},
-      proposals:catalogProposals.length,templatesMissing,overloaded,noProduct,supportWaiting,projSteps,otherSteps,projNoDate,otherNoDate,noWork});
-  },[computedGlobal,supportCasesForScoring,projectsForScoring,otherTasks,currentUser,employees,kpiCommon,monthlyScores,myPendingTaskApprovals,myPendingCreateApprovals,myPendingExtRequests,unratedTasks,computed,catalogProposals,recurringTemplates]); // eslint-disable-line react-hooks/exhaustive-deps
+      proposals:catalogProposals.length,templatesMissing,overloaded,noProduct,supportWaiting,projSteps,otherSteps,projNoDate,otherNoDate,noWork,underHours});
+  },[computedGlobal,supportCasesForScoring,projectsForScoring,otherTasks,currentUser,employees,kpiCommon,monthlyScores,myPendingTaskApprovals,myPendingCreateApprovals,myPendingExtRequests,unratedTasks,computed,catalogProposals,recurringTemplates,trialData,kpiLeave,kpiGlobal,holidays]); // eslint-disable-line react-hooks/exhaustive-deps
   const goLeaderTodo=it=>{setShowLoginPopup(false);if(it.go.personnelTab)setPersonnelTab(it.go.personnelTab);if(it.go.repTab)setRepTab(it.go.repTab);setView(it.go.view);};
   const [showLoginPopup,setShowLoginPopup]=useState(false);
   useEffect(()=>{
     if(!currentUser||loading||loginNotifShown||mustChangePwd)return;
-    if(myNewTasks.length>0||myOverdueTasks.length>0||myPendingApprovals.length>0||myPendingTaskApprovals.length>0||myPendingExtRequests.length>0||myPendingDocForwards.length>0||leaderTodoItems.length>0)setShowLoginPopup(true);
+    if(myNewTasks.length>0||myOverdueTasks.length>0||myPendingApprovals.length>0||myPendingTaskApprovals.length>0||myPendingExtRequests.length>0||myPendingDocForwards.length>0||leaderTodoItems.length>0||hoursRemind)setShowLoginPopup(true);
     setLoginNotifShown(true);
-  },[currentUser,loading,loginNotifShown,mustChangePwd,myNewTasks.length,myOverdueTasks.length,myPendingApprovals.length,myPendingTaskApprovals.length,myPendingExtRequests.length,myPendingDocForwards.length,leaderTodoItems.length]);
+  },[currentUser,loading,loginNotifShown,mustChangePwd,myNewTasks.length,myOverdueTasks.length,myPendingApprovals.length,myPendingTaskApprovals.length,myPendingExtRequests.length,myPendingDocForwards.length,leaderTodoItems.length,hoursRemind]);
   const myRejectedOwn=(rejectedCreateTasks||[]).filter(t=>t.eid===currentUser?.employee_id&&!t.deleted).slice(0,5);
-  const totalNotif=myRejectedOwn.length+notifications.length+unratedTasks.length+myNewTasks.length+suspiciousTasks.length+myPendingApprovals.length+myPendingTaskApprovals.length+myPendingExtRequests.length+unreadCommentTasks.length+myPendingDocForwards.length+(myPendingCreateApprovals?.length||0);
+  const totalNotif=(hoursRemind?1:0)+myRejectedOwn.length+notifications.length+unratedTasks.length+myNewTasks.length+suspiciousTasks.length+myPendingApprovals.length+myPendingTaskApprovals.length+myPendingExtRequests.length+unreadCommentTasks.length+myPendingDocForwards.length+(myPendingCreateApprovals?.length||0);
   // Nhật ký TOÀN DIỆN = gộp sự kiện từ Nhiệm vụ (history) + Hỗ trợ ND (ghi nhận) + Ngân sách & Nhiệm vụ khác
   // (duyệt bước/nghiệm thu). Sắp theo mốc thời gian THẬT (parseAnyTime xử lý nhiều định dạng), KHÔNG cắt bớt —
   // component tự lọc/phân trang. Không hề xóa dữ liệu, chỉ tổng hợp để hiển thị.
@@ -1052,8 +1077,9 @@ export default function App() {
               <button onClick={()=>setShowNotif(v=>!v)} style={{position:"relative",background:"none",border:"1px solid #e5e7eb",borderRadius:8,padding:"5px 8px",cursor:"pointer",fontSize:16}}>
                 🔔{totalNotif>0&&<span style={{position:"absolute",top:-4,right:-4,background:unratedTasks.length>0?"#f59e0b":"#dc2626",color:"#fff",fontSize:10,fontWeight:700,minWidth:16,height:16,borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px"}}>{totalNotif}</span>}
               </button>
-              {showNotif&&<div style={{position:"absolute",top:36,right:0,width:320,maxHeight:420,overflowY:"auto",background:"#fff",border:"1px solid #e5e7eb",borderRadius:12,boxShadow:"0 8px 24px rgba(0,0,0,0.15)",zIndex:100}}>
+              {showNotif&&<div style={{...(isMobile?{position:"fixed",top:84,left:8,right:8}:{position:"absolute",top:36,right:0,width:320}),maxHeight:420,overflowY:"auto",background:"#fff",border:"1px solid #e5e7eb",borderRadius:12,boxShadow:"0 8px 24px rgba(0,0,0,0.15)",zIndex:100}}>
                 <div style={{padding:"10px 14px",borderBottom:"1px solid #e5e7eb",fontWeight:600,fontSize:13,display:"flex",justifyContent:"space-between"}}><span>🔔 Thông báo ({totalNotif})</span><button onClick={()=>setShowNotif(false)} style={{background:"none",border:"none",cursor:"pointer",fontSize:16,color:"#9ca3af"}}>✕</button></div>
+                {hoursRemind&&<div style={{padding:10,borderBottom:"1px solid #e5e7eb"}}><HoursCard info={myHours} title="Giờ công tháng này"/><button onClick={markHoursSeen} style={{marginTop:8,padding:"5px 12px",border:"1px solid #d1d5db",borderRadius:7,background:"#fff",cursor:"pointer",fontSize:12}}>Đã xem</button></div>}
                 {myRejectedOwn.length>0&&<div><div style={{padding:"8px 14px",background:"#fef2f2",fontSize:11,fontWeight:600,color:"#b91c1c",borderBottom:"1px solid #fecaca"}}>❌ VIỆC TỰ TẠO BỊ TỪ CHỐI ({myRejectedOwn.length})</div>{myRejectedOwn.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer"}}><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.title}</div><div style={{fontSize:11,color:"#b91c1c"}}>{t.create_rejected_by||"Quản lý"}: {t.create_reject_reason}</div></div>)}</div>}
                 {myPendingCreateApprovals?.length>0&&<div><div style={{padding:"8px 14px",background:"#f0fdf4",fontSize:11,fontWeight:600,color:"#15803d",borderBottom:"1px solid #bbf7d0"}}>🆕 VIỆC NHÂN VIÊN TỰ TẠO — CHỜ BẠN DUYỆT ({myPendingCreateApprovals.length})</div>{myPendingCreateApprovals.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#f7fef9"}} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#f7fef9"}><span style={{fontSize:18,flexShrink:0}}>🆕</span><div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.title}</div><div style={{fontSize:11,color:"#15803d"}}>{getEmp(t.eid)?.name||t.created_by_name} tự tạo · Hạn: {fmtDate(t.deadline)} · 👤 Chờ {approverOf(t)} duyệt</div><div style={{display:"flex",gap:6,marginTop:6}}><button onClick={e=>{e.stopPropagation();approveCreateTask(t.id);}} style={{fontSize:11,padding:"4px 10px",border:"none",borderRadius:6,background:"#16a34a",color:"#fff",cursor:"pointer",fontWeight:600}}>✅ Duyệt</button><button onClick={async e=>{e.stopPropagation();const r=await askPrompt("Lý do từ chối (BẮT BUỘC — sẽ được ghi lại làm bằng chứng, tối thiểu 5 ký tự):","");if(r!==null)rejectCreateTask(t.id,r.trim());}} style={{fontSize:11,padding:"4px 10px",border:"1px solid #fca5a5",borderRadius:6,background:"#fff0f0",color:"#dc2626",cursor:"pointer"}}>❌ Từ chối</button></div></div></div>)}</div>}
                 {myPendingTaskApprovals.length>0&&<div><div style={{padding:"8px 14px",background:"#fffbeb",fontSize:11,fontWeight:600,color:"#92400e",borderBottom:"1px solid #fde68a"}}>📨 NHIỆM VỤ CHỜ BẠN DUYỆT ({myPendingTaskApprovals.length})</div>{myPendingTaskApprovals.map(t=><div key={t.id} onClick={()=>{setModal(t);loadComments(t.id);setShowNotif(false);}} style={{padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",display:"flex",gap:10,alignItems:"flex-start",background:"#fffef5"}} onMouseEnter={e=>e.currentTarget.style.background="#fffbeb"} onMouseLeave={e=>e.currentTarget.style.background="#fffef5"}><span style={{fontSize:18,flexShrink:0}}>📨</span><div><div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{t.reminder_at&&"🔔 "}{t.title}</div><div style={{fontSize:11,color:"#92400e"}}>{t.requested_by} yêu cầu duyệt lúc {t.requested_at}{t.reminder_at&&` · Đã được nhắc lúc ${t.reminder_at}`}</div>{pendingApprovalDays(t)>=2&&<div style={{fontSize:10,color:"#b91c1c",fontWeight:700,marginTop:2}}>⏳ Đã chờ duyệt {pendingApprovalDays(t)} ngày — nên duyệt sớm</div>}</div></div>)}</div>}
@@ -1100,6 +1126,7 @@ export default function App() {
           {/* DASHBOARD */}
           {view==="dashboard"&&(
             <Dashboard
+              myHours={myHours}
               currentUser={currentUser} isMobile={isMobile} userDept={userDept}
               execDeptSummary={execDeptSummary} execMonth={execMonth} setExecMonth={setExecMonth} execYear={execYear} setExecYear={setExecYear} staffingAdvice={staffingAdvice} empProfile={empProfile} employees={employees}
               stats={stats} statsW={statsW} deptChart={deptChart} pendingCreateTasks={pendingCreateTasks} deptOverseerName={deptOverseerName} myOverseenDepts={myOverseenDepts}
@@ -1191,6 +1218,7 @@ export default function App() {
           {/* REPORTS */}
           {view==="reports"&&(
             <Reports
+              myHoursOf={(y,m0)=>empHoursOf(currentUser?.employee_id,y,m0)} holidays={holidays}
               trial={isLeaderUser(currentUser?.role)?{employees,users,managerRoles:MANAGER_EMP_ROLES,calcMonthPerf,managerPerf,trialData}:null}
               leftEids={(employees||[]).filter(e=>e.left_at).map(e=>e.id)}
               empNow={Object.fromEntries((employees||[]).map(e=>[e.id,{name:e.name,dept:e.dept,isMgr:MANAGER_EMP_ROLES.includes(e.role)}]))}
@@ -1282,6 +1310,7 @@ export default function App() {
       {showLoginPopup&&(<div onClick={()=>setShowLoginPopup(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:120,padding:isMobile?"12px 8px":16}}><div onClick={e=>e.stopPropagation()} style={{background:"#fff",borderRadius:14,width:"100%",maxWidth:460,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 12px 40px rgba(0,0,0,0.25)"}}>
         <div style={{padding:"20px 20px 12px",textAlign:"center"}}><div style={{fontSize:40,marginBottom:6}}>👋</div><div style={{fontWeight:700,fontSize:16}}>Chào {currentUser?.full_name}!</div><div style={{fontSize:13,color:"#6b7280",marginTop:4}}>Đây là các việc bạn cần lưu ý</div></div>
         <div style={{padding:"0 16px 8px"}}>
+          {hoursRemind&&<HoursCard info={myHours} title="Giờ công tháng này" style={{marginBottom:14,background:"#fffbeb",border:"1px solid #fde68a"}}/>}
           {leaderTodoItems.length>0&&<div style={{marginBottom:14}}>
             <div style={{fontSize:12,fontWeight:700,color:"#4338ca",marginBottom:6}}>📋 Việc lãnh đạo cần thực hiện ({leaderTodoItems.length})</div>
             <div style={{display:"flex",flexDirection:"column",gap:6}}>{leaderTodoItems.map(it=>{const c=it.tone==="red"?["#fef2f2","#fecaca","#b91c1c"]:it.tone==="amber"?["#fffbeb","#fde68a","#92400e"]:["#eef2ff","#c7d2fe","#4338ca"];return <div key={it.key} onClick={()=>goLeaderTodo(it)} style={{padding:"9px 12px",borderRadius:8,background:c[0],border:"1px solid "+c[1],cursor:"pointer",display:"flex",gap:8,alignItems:"flex-start"}}><span style={{fontSize:16}}>{it.icon}</span><div style={{flex:1,fontSize:12.5,color:"#1f2937",lineHeight:1.45}}><b style={{color:c[2]}}>{it.count}</b> {it.text}</div><span style={{fontSize:12,color:c[2],whiteSpace:"nowrap"}}>Xử lý ›</span></div>;})}</div>
@@ -1311,7 +1340,7 @@ export default function App() {
             <div style={{display:"flex",flexDirection:"column",gap:6}}>{myPendingDocForwards.map(d=><div key={d.id} onClick={()=>{setShowLoginPopup(false);setView("documents");}} style={{padding:"9px 12px",borderRadius:8,background:"#f5f3ff",border:"1px solid #ddd6fe",cursor:"pointer"}} onMouseEnter={e=>e.currentTarget.style.background="#ede9fe"} onMouseLeave={e=>e.currentTarget.style.background="#f5f3ff"}><div style={{fontSize:13,fontWeight:500}}>[{d.doc_number}] {d.title}</div><div style={{fontSize:11,color:"#6d28d9",marginTop:1}}>Có văn bản mới được chuyển tới bạn, chưa xem</div></div>)}</div>
           </div>}
         </div>
-        <div style={{padding:"12px 20px 18px"}}><button onClick={()=>setShowLoginPopup(false)} style={{width:"100%",padding:"10px",border:"none",borderRadius:8,background:"#4f46e5",color:"#fff",cursor:"pointer",fontSize:14,fontWeight:600}}>Đã xem, đóng lại</button></div>
+        <div style={{padding:"12px 20px 18px"}}><button onClick={()=>{setShowLoginPopup(false);if(hoursRemind)markHoursSeen();}} style={{width:"100%",padding:"10px",border:"none",borderRadius:8,background:"#4f46e5",color:"#fff",cursor:"pointer",fontSize:14,fontWeight:600}}>Đã xem, đóng lại</button></div>
       </div></div>)}
 
       {/* ── MODAL GHI CHÚ HOÀN THÀNH ── */}
