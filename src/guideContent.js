@@ -201,7 +201,8 @@ export const GUIDE_SECTIONS = [
       { note: "Với tần suất Hàng ngày, ô Deadline tự khóa thành \"Ngày hôm sau 🔒\" — mỗi nhiệm vụ sinh ra có trọn 1 ngày để xử lý trước khi bị tính quá hạn." },
       { h: "Hệ thống tự sinh nhiệm vụ khi nào?" },
       { ul: [
-        "Khi một người có quyền tạo việc (Trưởng/Phó phòng, TP.HCTH, BGĐ, Admin) đăng nhập, hệ thống rà các mẫu đang Hoạt động và sinh nhiệm vụ cho những mẫu đã đến ngày.",
+        "Máy chủ tự sinh nhiệm vụ mỗi ngày cho các mẫu đang Hoạt động đã đến ngày, không cần ai mở phần mềm.",
+        "Người thực hiện có lịch nghỉ (Quản lý nhân sự → ⚖️ Cân bằng → 🏖️ Lịch nghỉ): việc hằng ngày không sinh ra trong ngày nghỉ, hạn của việc khác dời sang ngày đi làm.",
         "Nhiệm vụ sinh ra có tiêu đề bắt đầu bằng 🔄 và trong lịch sử ghi \"Tạo tự động từ mẫu định kỳ\".",
         "Mẫu Hàng ngày KHÔNG sinh nhiệm vụ vào Thứ Bảy, Chủ nhật VÀ ngày lễ (theo danh sách ngày lễ trong cấu hình) — tự nhảy sang ngày làm việc kế tiếp.",
         "Mỗi mốc chỉ sinh 1 nhiệm vụ — nhiều người đăng nhập hoặc đăng nhập nhiều lần trong ngày cũng không tạo trùng.",
@@ -279,7 +280,7 @@ export const GUIDE_SECTIONS = [
         "Đã được Trưởng/Phó phòng của người xử lý hoặc Ban Giám đốc bấm Xác nhận. Không ai tự xác nhận trường hợp mình xử lý hoặc phối hợp.",
         "Sửa nội dung sau khi đã xác nhận thì phải xác nhận lại.",
       ]},
-      { note: "Tính vào tháng theo Ngày xử lý. Nhân viên phối hợp được tính 1/2 hệ số, giống nhiệm vụ thường." },
+      { note: "Tính vào tháng theo Ngày xử lý. Xử lý nhiều lượt cùng loại thì nhập Số lượng, hệ số và giờ nhân theo. Mỗi nhân viên phối hợp được tính thêm 1/2 hệ số." },
       { h: "Sửa, xóa, xác nhận" },
       { ul: [
         "✏️ Sửa — người xử lý tự sửa được trường hợp của mình; BGĐ/Trưởng/Phó phòng sửa được mọi trường hợp.",
@@ -363,7 +364,7 @@ export const GUIDE_SECTIONS = [
         "Ô Số lượng: làm nhiều sản phẩm cùng loại thì nhập số lượng, hệ số và giờ nhân theo.",
         "Đổi mã, số lượng, giờ hoặc độ khó của việc đã chốt phải ghi lý do, lưu trong lịch sử việc.",
         "Khi sửa việc, chỉ cấp trên của người thực hiện được đổi sản phẩm.",
-        "Việc có người phối hợp: chia phần trăm cho từng người, cả nhóm cộng lại 100%. Việc cũ, việc định kỳ và hỗ trợ người dùng vẫn tính thêm 1/2 hệ số cho mỗi người phối hợp.",
+        "Việc có người phối hợp: chia phần trăm cho từng người, cả nhóm cộng lại 100%. Việc cũ, việc định kỳ, hỗ trợ người dùng, bước ngân sách và nhiệm vụ khác vẫn tính thêm 1/2 hệ số cho mỗi người phối hợp.",
       ]},
       { note: "Khi tạo mẫu định kỳ với tần suất Hàng ngày, ô Deadline tự khóa 🔒 — hạn của mỗi nhiệm vụ sinh ra là ngày làm việc kế tiếp. Nhiệm vụ hàng ngày TỰ NÉ Thứ 7/Chủ nhật VÀ ngày lễ (theo danh sách ngày lễ trong cấu hình) — không sinh và không đặt hạn vào ngày nghỉ. Ngoài ra, việc hàng ngày bỏ thanh % tiến độ, chỉ cần bấm \"✅ Đánh dấu đã làm\"." },
       { note: "Việc \"trễ hạn\" được tính theo lúc bạn bấm Yêu cầu hoàn thành, không phải lúc người duyệt bấm duyệt — nếu bạn yêu cầu duyệt đúng hạn thì dù người duyệt xử lý chậm bao lâu, bạn vẫn không bị tính trễ." },

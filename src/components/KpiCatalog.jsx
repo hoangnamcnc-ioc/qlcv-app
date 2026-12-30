@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { DIFFICULTY_CRITERIA, difficultyCoef, STANDARD_POINT } from "../kpiFramework";
 import { DEPTS, deptLabel } from "../constants";
 import { askConfirm } from "../dialog";
-import { vnNum, estCoef } from "../taskKpi";
+import { vnNum, estCoef, taskPreview } from "../taskKpi";
 
 const GROUPS = ["N0", "N1", "N2", "N3", "N4", "N5"];
 const norm = s => String(s || "").toLowerCase();
@@ -53,7 +53,18 @@ export function TaskKpiFields({ items, dept, data, patch, inp, groupOk }) {
 
 // Sản phẩm KPI của 1 BƯỚC (dự án / việc khác). Chưa chọn thì bước chưa được tính điểm.
 export function StepKpiFields({ items, dept, draft, patch, inp }) {
-  return <CatalogPicker items={items} dept={dept} value={draft.catalog_code} inp={inp} onPick={it => patch(it ? { catalog_code: it.code, coef: it.coef, grp: null } : { catalog_code: null, coef: null, grp: null })} />;
+  return <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+    <CatalogPicker items={items} dept={dept} value={draft.catalog_code} inp={inp} onPick={it => patch(it ? { catalog_code: it.code, coef: it.coef, grp: null } : { catalog_code: null, coef: null, grp: null, qty: 1 })} />
+    {draft.catalog_code && <QtyField value={draft.qty} item={items?.find(i => i.code === draft.catalog_code)} inp={inp} onChange={qty => patch({ qty })} />}
+  </div>;
+}
+// Số lượng sản phẩm, kèm giờ và hệ số tính ngay. Số nguyên từ 1 đến 1000.
+export function QtyField({ value, item, inp, onChange, label = "Số lượng" }) {
+  const p = item && taskPreview({ catalog_code: item.code, qty: value }, item);
+  return <div style={{ fontSize: 12.5, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+    <label>{label}: <input type="number" min={1} max={1000} step={1} value={value ?? 1} onChange={e => onChange(e.target.value)} onBlur={e => onChange(Math.min(1000, Math.max(1, Math.round(Number(e.target.value)) || 1)))} style={{ ...inp, width: 90, display: "inline-block" }} /></label>
+    {p && <span style={{ color: "#4338ca" }}>{vnNum(p.hours)} giờ{p.estimated ? " (ước tính)" : ""} · hệ số {vnNum(p.coef)}</span>}
+  </div>;
 }
 
 function ProposalRow({ p, items, onApprove, onAttach, onDismiss, onOpenTask, inp }) {

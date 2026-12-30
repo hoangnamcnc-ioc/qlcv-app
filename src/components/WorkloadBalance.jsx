@@ -1,3 +1,4 @@
+import LeaveBox from "./LeaveBox";
 import { ADHOC_WARN_PCT } from "../taskKpi";
 import { useState, useMemo } from "react";
 import { isRankable, wasActiveIn, deptLabel, DEPTS, DEPT_COLOR } from "../constants";
@@ -14,7 +15,7 @@ const LEVEL = { low: ["Thiếu việc", "#0284c7"], ok: ["Phù hợp", "#16a34a"
 
 // Báo cáo CÂN BẰNG KHỐI LƯỢNG theo phòng: khối lượng quy đổi của từng người trong tháng so với TRUNG VỊ cùng phòng,
 // kèm gợi ý chuyển bớt việc từ người gánh nhiều sang người gánh ít.
-export default function WorkloadBalance({ employees, currentUser, loadInfo, hoursInfo, annualHours, leave, saveLeaveDays, card }) {
+export default function WorkloadBalance({ employees, currentUser, loadInfo, hoursInfo, annualHours, leave, saveLeaveDays, leaves, addLeave, removeLeave, card }) {
   const [ym, setYm] = useState(curYm());
   const [mode, setMode] = useState("all"); // all = mọi việc có hạn trong tháng; done = chỉ việc đã đến hạn/đã xong
   const [y, m] = ym.split("-").map(Number);
@@ -91,6 +92,7 @@ export default function WorkloadBalance({ employees, currentUser, loadInfo, hour
               </table>
             </div>
           )}
+          {addLeave && people.length > 0 && <LeaveBox people={(employees || []).filter(e => e.dept === d && isRankable(e) && !e.left_at)} ym={ym} leaves={leaves} onAdd={addLeave} onRemove={removeLeave} />}
           {tips.length > 0 && (
             <div style={{ marginTop: 10, background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "8px 12px", fontSize: 12.5, color: "#92400e" }}>
               <div style={{ fontWeight: 600, marginBottom: 2 }}>Gợi ý cân bằng</div>

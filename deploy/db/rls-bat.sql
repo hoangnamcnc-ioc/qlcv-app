@@ -38,7 +38,7 @@ begin
       when t in ('kpi_catalog', 'monthly_scores', 'employees', 'departments', 'users') then '(select public.app_top())'
       when t = 'tasks' then null -- xem khối riêng bên dưới
       when t in ('recurring_templates', 'approval_delegations') then '(select public.app_lead())'
-      when t = 'app_config' then '((select public.app_top()) or ((select public.app_lead()) and key = ''kpi_leave''))'
+      when t = 'app_config' then '((select public.app_top()) or ((select public.app_lead()) and key in (''kpi_leave'', ''leave_dates'')))'
       when t = 'kpi_common' then '((select public.app_lead()) or eid = (select public.app_eid()))'
       when t = 'login_history' then '(select public.app_top())'
     end;

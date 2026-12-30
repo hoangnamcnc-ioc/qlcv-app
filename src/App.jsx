@@ -16,8 +16,10 @@ const Chat = lazy(()=>import("./Chat"));
 import KpiNotice from "./components/KpiNotice";
 import { leaderTodos, isLeaderUser } from "./leaderTodos";
 import { DialogHost } from "./dialog";
-import { CatalogPicker, TaskKpiFields } from "./components/KpiCatalog";
+import { CatalogPicker, TaskKpiFields, QtyField } from "./components/KpiCatalog";
 import { catalogMap, withCoef, hasCoef } from "./catalogCoef";
+import { dueTemplates, planTemplate } from "./recurring";
+import { leaveProblem, leaveByMonth, mergeLeave, dailyInLeave } from "./leaveDates";
 import { TaskKpiForm, CollabShares } from "./components/TaskKpi";
 import { hasEst, isEstSettled, kpiProblem, shareProblem, stampKpi, kpiChanged, kpiText, reshare, ownPart, KPI_KEYS, REPEAT_WARN } from "./taskKpi";
 import { canJudge, canVerifySupport, approverName, isOtherStepApprover } from "./approvalRules";
@@ -27,7 +29,7 @@ import { writeTolerant, readAll } from "./dbTolerant";
 const PROJ_COLS="id,name,dept,lead_eid,steps,quality_rating,quality_rated_at,quality_on_time,locked,deadline,ext_proposed,ext_reason,ext_requested_by,ext_requested_at";
 const SUP_COLS="id,eid,collab_eids,difficulty,created,content,category,verified_by";
 const loadProjects=()=>readAll(c=>supabase.from("projects").select(c).order("id"),PROJ_COLS+",catalog_code",PROJ_COLS);
-const loadSupport=()=>readAll(c=>supabase.from("support_cases").select(c).eq("deleted",false).order("id"),SUP_COLS+",catalog_code",SUP_COLS);
+const loadSupport=()=>readAll(c=>supabase.from("support_cases").select(c).eq("deleted",false).order("id"),SUP_COLS+",catalog_code,qty",SUP_COLS+",catalog_code");
 import { addKpiVersion, kpiCfgFor, normalizeKpiGlobal, KPI_GLOBAL_DEFAULT } from "./kpiConfig";
 import { setGradingGlobal } from "./constants";
 import { inGradingScope, DEPTS, DEPT_COLOR, deptLabel, isRankable, isAssignable, wasActiveIn, DEFAULT_DEPARTMENTS, setDepartments, ROLES_EMP, VI_MONTHS, VI_DAYS, ROLE_LABELS, FULL_ACCESS, CAN_CREATE, RATING, LATE_REASONS, FREQUENCIES, STATUS, PRIO } from "./constants";
@@ -95,7 +97,8 @@ export default function App() {
   const [kpiCommon,setKpiCommon]=useState([]);
   const [recurringTemplates,setRecurringTemplates]=useState([]);
   const [kpiCatalog,setKpiCatalog]=useState([]);
-  const [kpiLeave,setKpiLeave]=useState({}); // ngày nghỉ ngoài phép theo tháng: {"YYYY-MM":{eid:số ngày}}
+  const [leaveDates,setLeaveDates]=useState([]);
+  const [kpiLeaveManual,setKpiLeave]=useState({}); // ngày nghỉ ngoài phép theo tháng: {"YYYY-MM":{eid:số ngày}}
   const saveKpiCommon=async(eid,year,month,round,scores)=>{
     const id=`${eid}_${year}_${month}`;const old=kpiCommon.find(r=>r.id===id)||{id,eid,year,month};
     const row={...old,[round]:JSON.stringify(scores),updated_by:currentUser?.full_name,updated_at:nowStr()};
@@ -152,6 +155,25 @@ export default function App() {
     if(error){showToast("Lỗi lưu ngày nghỉ: "+error.message,"error");return;}
     setKpiLeave(doc);
   };
+  // Lịch nghỉ theo ngày (leaveDates.js): đọc lại bản mới nhất trước khi ghi để không đè của phòng khác
+  const saveLeaveDates=async change=>{
+    const{data,error:e0}=await supabase.from("app_config").select("value").eq("key","leave_dates");
+    if(e0){showToast("Lỗi lưu lịch nghỉ: "+e0.message,"error");return false;}
+    const doc=change(parseJSON(data?.[0]?.value,[])),value=JSON.stringify(doc);
+    const{error}=data?.length?await supabase.from("app_config").update({value}).eq("key","leave_dates"):await supabase.from("app_config").insert({key:"leave_dates",value});
+    if(error){showToast("Lỗi lưu lịch nghỉ: "+error.message,"error");return false;}
+    setLeaveDates(doc);return true;
+  };
+  const addLeave=async d=>{
+    const bad=leaveProblem(d);if(bad){showToast(bad,"error");return false;}
+    const l={...d,id:`lv${Date.now()}`,by:currentUser?.full_name};
+    if(!await saveLeaveDates(cur=>[...cur,l]))return false;
+    const old=dailyInLeave(computedGlobal,l).filter(t=>canJudge(currentUser,getEmp(t.eid)));
+    if(old.length&&await askConfirm(`Có ${old.length} việc hằng ngày đã tạo hoặc đến hạn trong những ngày nghỉ này mà chưa xong.\n\nMiễn tính quá hạn cho các việc đó?`)){const e=await patchTasksByIds(old.map(t=>t.id),{late_excused:true});if(e)showToast("Chưa miễn được: "+e.message,"error");else showToast(`Đã lưu lịch nghỉ, miễn tính quá hạn ${old.length} việc`);}
+    else showToast("Đã lưu lịch nghỉ");
+    return true;
+  };
+  const removeLeave=async l=>{if(!await askConfirm("Xóa lịch nghỉ này? Các việc đã miễn tính quá hạn vẫn giữ nguyên."))return;if(await saveLeaveDates(cur=>cur.filter(x=>x.id!==l.id)))showToast("Đã xóa lịch nghỉ");};
   const saveKpiVersion=async(from,cfg)=>{if(await saveKpiDoc(addKpiVersion(kpiVersions,from,cfg,currentUser?.full_name,new Date().toISOString()),kpiGlobal))showToast(`Đã lưu hệ số KPI — áp dụng từ ${from.split("-").reverse().join("/")}`);};
   const saveKpiGlobal=async g=>{if(await saveKpiDoc(kpiVersions,{...normalizeKpiGlobal(g),by:currentUser?.full_name,at:new Date().toISOString()}))showToast("Đã lưu mốc & ngưỡng xếp loại");};
   const [showNotif,setShowNotif]=useState(false);
@@ -378,7 +400,7 @@ export default function App() {
       // Cài mới: bảng nhân viên trống thì để TRỐNG (trước đây tự thêm 40 nhân viên mẫu làm lẫn dữ liệu thật)
       setEmployees(ed||[]);
       setTasks(td||[]);setUsers(ud||[]);setRecurringTemplates(rtd||[]);setOtherTasks(otd||[]);setProjectsForScoring(pjd||[]);setSupportCasesForScoring(scd||[]);setAllComments(cmd||[]);setDelegations(dgd||[]);setMonthlyScores(msd||[]);
-      try{const{data:acd}=await supabase.from("app_config").select("key,value");const lv=(acd||[]).find(r=>r.key==="kpi_leave");if(lv){try{setKpiLeave(JSON.parse(lv.value)||{});}catch{}}const kpi=(acd||[]).find(r=>r.key==="kpi_ontime");if(kpi&&kpi.value!=null&&!isNaN(parseInt(kpi.value))){setKpiOnTime(parseInt(kpi.value));localStorage.setItem("qlcv_kpi_ontime",parseInt(kpi.value));}const hol=(acd||[]).find(r=>r.key==="holidays");if(hol)setHolidays(parseJSON(hol.value,[]));const kf=(acd||[]).find(r=>r.key==="kpi_formula");if(kf){const o=parseJSON(kf.value,{});if(Array.isArray(o.versions))setKpiVersions(o.versions);if(o.global)setKpiGlobal(normalizeKpiGlobal(o.global));}const da=(acd||[]).find(r=>r.key==="dept_audit");if(da)setDeptAudit(parseJSON(da.value,[]));}catch{}
+      try{const{data:acd}=await supabase.from("app_config").select("key,value");const lv=(acd||[]).find(r=>r.key==="kpi_leave");if(lv){try{setKpiLeave(JSON.parse(lv.value)||{});}catch{}}const ld=(acd||[]).find(r=>r.key==="leave_dates");setLeaveDates(ld?parseJSON(ld.value,[]):[]);const kpi=(acd||[]).find(r=>r.key==="kpi_ontime");if(kpi&&kpi.value!=null&&!isNaN(parseInt(kpi.value))){setKpiOnTime(parseInt(kpi.value));localStorage.setItem("qlcv_kpi_ontime",parseInt(kpi.value));}const hol=(acd||[]).find(r=>r.key==="holidays");if(hol)setHolidays(parseJSON(hol.value,[]));const kf=(acd||[]).find(r=>r.key==="kpi_formula");if(kf){const o=parseJSON(kf.value,{});if(Array.isArray(o.versions))setKpiVersions(o.versions);if(o.global)setKpiGlobal(normalizeKpiGlobal(o.global));}const da=(acd||[]).find(r=>r.key==="dept_audit");if(da)setDeptAudit(parseJSON(da.value,[]));}catch{}
       try{let{data:dpd}=await supabase.from("departments").select("*").order("ord");if(!dpd||dpd.length===0){if(!background){await supabase.from("departments").insert(DEFAULT_DEPARTMENTS);dpd=DEFAULT_DEPARTMENTS;}else dpd=null;}if(dpd){setDepartments(dpd);setDeptRows(dpd);}}catch{if(!background)setDeptRows(DEFAULT_DEPARTMENTS);}
       try{const{data:kc}=await supabase.from("kpi_common").select("*");if(kc)setKpiCommon(kc);}catch{}
       try{const kcat=[];for(let off=0;;off+=1000){const{data:pg}=await supabase.from("kpi_catalog").select("*").order("code").range(off,off+999);if(!pg)break;kcat.push(...pg);if(pg.length<1000)break;}setKpiCatalog(kcat);}catch{}
@@ -408,36 +430,19 @@ export default function App() {
     if(recurringTemplates.some(t=>t.catalog_code)&&!kpiCatalog.length)return; // chờ nạp Bảng KPI để ghi đúng hệ số
     recurringChecked.current=true;
     (async()=>{
-      const due=recurringTemplates.filter(t=>t.active&&t.next_date<=todayStr&&t.last_created!==todayStr);
+      const due=dueTemplates(recurringTemplates,todayStr);
       if(!due.length)return;
       let created=0,failed=0;
-      // Đẩy lịch tới kỳ kế tiếp SAU hôm nay (lâu không ai đăng nhập cũng không tạo bù dồn dập)
-      const advance=async tpl=>{let nx=getNextDate(tpl.next_date,tpl.frequency);for(let i=0;i<800&&nx<=todayStr;i++)nx=getNextDate(nx,tpl.frequency);const patch={next_date:nx,last_created:todayStr};const{error}=await supabase.from("recurring_templates").update(patch).eq("id",tpl.id);if(error)failed++;else setRecurringTemplates(p=>p.map(r=>r.id===tpl.id?{...r,...patch}:r));};
-      // Ngày nghỉ = Thứ 7/Chủ nhật HOẶC ngày lễ (theo cấu hình holidays). Nhiệm vụ hàng ngày né các ngày này.
-      const holSet=new Set(holidays||[]);
-      const isNonWork=ymd=>{const dd=new Date(ymd);return [0,6].includes(dd.getDay())||holSet.has(ymd);};
-      const isNonWorkToday=isNonWork(todayStr);
+      // Quy tắc tạo việc dùng chung với máy chủ (recurring.js). Máy chủ nội bộ đã tạo trước thì mẫu không còn đến kỳ; ở đây chỉ là dự phòng.
       for(const tpl of due){
-        // Nhiệm vụ hàng ngày không tạo vào ngày nghỉ (T7/CN/lễ) — vẫn phải đẩy next_date
-        // sang ngày kế tiếp để không bị "dí" tạo bù dồn dập khi qua ngày làm việc lại.
-        if(tpl.frequency==="daily"&&isNonWorkToday){
-          await advance(tpl);
-          continue;
+        const{task,patch}=planTemplate(tpl,{todayStr,holidays,leaves:leaveDates,catalog:kpiCatalog,at:nowStr()});
+        if(task){
+          const{error}=await supabase.from("tasks").insert(task);
+          if(error&&error.code!=="23505"&&!/duplicate key/i.test(error.message||"")){failed++;continue;}
+          if(!error){setTasks(p=>[task,...p]);created++;}
         }
-        // Hàng ngày luôn khóa hạn = ngày làm việc tiếp theo (không dùng deadline_days) — bỏ qua Thứ 7/CN
-        // vì cơ quan không làm việc, tránh giao hạn rơi đúng ngày nghỉ; các tần suất khác vẫn tự do chọn số ngày
-        let dailyDeadline=addDays(today,1);
-        while(isNonWork(dailyDeadline))dailyDeadline=addDays(dailyDeadline,1);
-        let deadline=tpl.frequency==="daily"?dailyDeadline:addDays(today,tpl.deadline_days||7);
-        while(isNonWork(deadline))deadline=addDays(deadline,1); // hạn rơi vào ngày nghỉ/lễ → dời sang ngày làm việc kế tiếp
-        // created_by_id/created_by_name copy từ người tạo mẫu, để chính người đó (thường là TP/PP) duyệt được
-        // hoàn thành nhiệm vụ tự sinh — nếu không, canApprove() sẽ chỉ còn đúng Admin/BGĐ được duyệt.
-        // Mã việc cố định theo mẫu + ngày: hai người mở phần mềm cùng lúc cũng chỉ tạo được MỘT việc.
-        const newTask={id:`t_${tpl.id}_${todayStr}`,title:`🔄 ${tpl.title}`,description:tpl.description||"",dept:tpl.dept,eid:tpl.eid,prio:tpl.prio,deadline,completed:false,created:todayStr,progress:0,attachments:"[]",collab_eids:tpl.collab_eids||"[]",collab_note:tpl.collab_note||"",template_id:tpl.id,weight:kpiCatalog.find(c=>c.code===tpl.catalog_code)?.coef??0,...(tpl.catalog_code?{catalog_code:tpl.catalog_code}:{}),created_by_id:tpl.created_by_id||null,created_by_name:tpl.created_by||"",forwarded_by:"",history:JSON.stringify([{action:`Tạo tự động từ mẫu định kỳ "${tpl.title}"`,by:"Hệ thống",at:nowStr()}]),rating:"",rating_note:"",rated_by:"",rated_at:"",late_reason:"",late_note:""};
-        const{error}=await supabase.from("tasks").insert(newTask);
-        if(error&&error.code!=="23505"&&!/duplicate key/i.test(error.message||"")){failed++;continue;}
-        if(!error){setTasks(p=>[newTask,...p]);created++;}
-        await advance(tpl);
+        const{error:e2}=await supabase.from("recurring_templates").update(patch).eq("id",tpl.id);
+        if(e2)failed++;else setRecurringTemplates(p=>p.map(r=>r.id===tpl.id?{...r,...patch}:r));
       }
       if(created>0)showToast(`🔄 Đã tạo ${created} nhiệm vụ định kỳ tự động`);
       if(failed>0)showToast(`${failed} mẫu định kỳ chưa tạo/cập nhật được — tải lại trang để thử lại`,"error");
@@ -524,7 +529,9 @@ export default function App() {
   // Hệ số của mọi nhiệm vụ lấy từ Bảng KPI (catalogCoef.js)
   const catMap=useMemo(()=>catalogMap(kpiCatalog),[kpiCatalog]);
   const tplMap=useMemo(()=>new Map(recurringTemplates.map(t=>[t.id,t])),[recurringTemplates]);
-  useEffect(()=>{if(!currentUser?.id)return;let on=true;supabase.from("tasks").select("qty,collab_shares").limit(1).then(({error})=>{if(on)setKpiColOk(!error);});return()=>{on=false;};},[currentUser?.id]);
+  const kpiLeave=useMemo(()=>mergeLeave(kpiLeaveManual,leaveByMonth(leaveDates,holidays)),[kpiLeaveManual,leaveDates,holidays]);
+  const[qtyColOk,setQtyColOk]=useState(false); // SQL 56
+  useEffect(()=>{if(!currentUser?.id)return;let on=true;supabase.from("recurring_templates").select("qty").limit(1).then(({error})=>{if(on)setQtyColOk(!error);});supabase.from("tasks").select("qty,collab_shares").limit(1).then(({error})=>{if(on)setKpiColOk(!error);});return()=>{on=false;};},[currentUser?.id]);
   const decorate=useCallback(t=>withCoef(t,catMap,tplMap),[catMap,tplMap]);
 
   // ── Toàn bộ logic nghiệp vụ của Nhiệm vụ (phân quyền, CRUD, luồng yêu cầu/duyệt, lọc/phân trang, thông báo) ──
@@ -552,7 +559,7 @@ export default function App() {
   // ── Hiệu suất/Báo cáo (tổng hợp phòng ban, điểm hiệu suất tháng, bảng xếp hạng, thống kê trễ hạn/quá tải) ──
   const {
     repMonth, setRepMonth, repYear, setRepYear, repTab, setRepTab, rankYear, setRankYear,
-    execDeptSummary, execMonth, setExecMonth, execYear, setExecYear, staffingAdvice, empProfile, managerBoard, managerLeaderboard, repTasks, repStats, repStatsPrev, repDeptData, repEmpData, repMonthTrend, leaderboard,
+    execDeptSummary, execMonth, setExecMonth, execYear, setExecYear, staffingAdvice, empProfile, managerBoard, managerLeaderboard, repTasks, repStats, repStatsPrev, repDeptData, repEmpData, repNoWork, repMonthTrend, leaderboard,
     lateReasonStats, overloadedEmps, myTrend, myTasks, myWorkList, myWorkloadCompare, myDoneList, atRiskTasks, weeklyDigest, watchList, dataHealth,
     empReliability, execNarrative, lateInsights,
     calcMonthPerf, managerPerf, monthLoadInfo, loadInfo, hoursInfo,
@@ -742,10 +749,13 @@ export default function App() {
     const supportWaiting=(supportCasesForScoring||[]).filter(c=>(!c.verified_by||("catalog_code" in c&&!c.catalog_code))&&months.includes(String(c.created||"").slice(0,7))&&canVerifySupport(currentUser,me?.dept,getEmp(c.eid),parseJSON(c.collab_eids,[]))).length;
     // Bước dự án/việc khác có người chủ trì, đến hạn tháng này hoặc tháng trước mà chưa gắn sản phẩm
     const stepNo=rows=>(rows||[]).filter(p=>!p.pending_create&&!p.create_rejected).reduce((n,p)=>n+parseJSON(p.steps,[]).filter(s=>s.lead_eid&&!s.catalog_code&&!(Number(s.coef)>0)&&months.includes(String(s.end||s.deadline||"").slice(0,7))&&(full||(me&&getEmp(s.lead_eid)?.dept===me.dept))).length,0);
+    const noDate=(rows,k)=>(rows||[]).filter(p=>!p.locked&&!p.pending_create&&!p.create_rejected).reduce((n,p)=>n+parseJSON(p.steps,[]).filter(s=>s.lead_eid&&!s[k]&&s.status!=="skipped"&&(k==="deadline"||s.status!=="done")&&(full||(me&&getEmp(s.lead_eid)?.dept===me.dept))).length,0);
+    const projNoDate=noDate(projectsForScoring,"end"),otherNoDate=noDate(otherTasks,"deadline");
+    const noWork=employees.filter(e=>scope(e)&&isAssignable(e)&&!MANAGER_EMP_ROLES.includes(e.role)&&!(loadInfo(e.id,now.getFullYear(),now.getMonth(),true).load>0)).length;
     const projSteps=stepNo(projectsForScoring),otherSteps=stepNo(otherTasks);
     return leaderTodos({role:currentUser.role,me,employees,kpiCommon,monthlyScores,now,inGradingScope,
       counts:{approve:myPendingTaskApprovals.length,createApprove:myPendingCreateApprovals?.length||0,ext:myPendingExtRequests.length,unrated:unratedTasks.length,overdue:(computed||[]).filter(t=>!t.deleted&&t.status==="overdue").length},
-      proposals:catalogProposals.length,templatesMissing,overloaded,noProduct,supportWaiting,projSteps,otherSteps});
+      proposals:catalogProposals.length,templatesMissing,overloaded,noProduct,supportWaiting,projSteps,otherSteps,projNoDate,otherNoDate,noWork});
   },[computedGlobal,supportCasesForScoring,projectsForScoring,otherTasks,currentUser,employees,kpiCommon,monthlyScores,myPendingTaskApprovals,myPendingCreateApprovals,myPendingExtRequests,unratedTasks,computed,catalogProposals,recurringTemplates]); // eslint-disable-line react-hooks/exhaustive-deps
   const goLeaderTodo=it=>{setShowLoginPopup(false);if(it.go.personnelTab)setPersonnelTab(it.go.personnelTab);if(it.go.repTab)setRepTab(it.go.repTab);setView(it.go.view);};
   const [showLoginPopup,setShowLoginPopup]=useState(false);
@@ -860,6 +870,9 @@ export default function App() {
     loadInfo:loadInfo,
     hoursInfo:hoursInfo,
     kpiLeave:kpiLeave,
+    leaves:leaveDates,
+    addLeave:addLeave,
+    removeLeave:removeLeave,
     saveLeaveDays:saveLeaveDays,
     calcMonthPerf:calcMonthPerf,
     managerPerf:managerPerf,
@@ -1184,7 +1197,7 @@ export default function App() {
               repTab={repTab} setRepTab={setRepTab}
               repMonth={repMonth} setRepMonth={setRepMonth} repYear={repYear} setRepYear={setRepYear}
               rankYear={rankYear} setRankYear={setRankYear}
-              repStats={repStats} repStatsPrev={repStatsPrev} repTasks={repTasks} repDeptData={repDeptData} repEmpData={repEmpData} repMonthTrend={repMonthTrend}
+              repStats={repStats} repStatsPrev={repStatsPrev} repTasks={repTasks} repDeptData={repDeptData} repEmpData={repEmpData} repNoWork={repNoWork} repMonthTrend={repMonthTrend}
               leaderboard={leaderboard} managerBoard={managerBoard} managerLeaderboard={managerLeaderboard}
               lateReasonStats={lateReasonStats}
               getEmp={getEmp} setModal={setModal} loadComments={loadComments} approverOf={approverOf} hideApprovers={(users||[]).filter(u=>u.role==="admin").map(u=>u.full_name).filter(Boolean)}
@@ -1215,7 +1228,7 @@ export default function App() {
             <OtherTasks holidays={holidays} catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} tasksData={otherTasks} setTasksData={setOtherTasks} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles} openTaskId={pendingOpenOtherTaskId} onTaskOpened={()=>setPendingOpenOtherTaskId(null)}/>
           )}
           {view==="supportcases"&&(
-            <SupportCases catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} onScoringChange={refreshScoringData} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles}/>
+            <SupportCases qtyOk={qtyColOk} catalog={kpiCatalog} currentUser={currentUser} employees={employees} getEmp={getEmp} isMobile={isMobile} inp={inp} showToast={showToast} onScoringChange={refreshScoringData} uploadFiles={uploadFiles} uploadingFiles={uploadingFiles}/>
           )}
           {view==="feedback"&&(
             <Feedback currentUser={currentUser} isMobile={isMobile} inp={inp} showToast={showToast} canManage={["admin","director"].includes(currentUser?.role)}/>
@@ -1521,7 +1534,7 @@ export default function App() {
         <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:50,padding:isMobile?"12px 8px":16}}>
           <div style={{background:"#fff",borderRadius:12,width:"100%",maxWidth:600,maxHeight:isMobile?"95vh":"88vh",overflowY:"auto",boxShadow:"0 8px 32px rgba(0,0,0,0.18)"}}>
             <div style={{padding:"14px 18px",borderBottom:"1px solid #e5e7eb",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,background:"#fff",zIndex:1}}>
-              <div><div style={{fontWeight:600,fontSize:15}}>🔄 Nhiệm vụ định kỳ</div><div style={{fontSize:12,color:"#6b7280",marginTop:2}}>Tự động tạo khi mở app đến ngày</div></div>
+              <div><div style={{fontWeight:600,fontSize:15}}>🔄 Nhiệm vụ định kỳ</div><div style={{fontSize:12,color:"#6b7280",marginTop:2}}>Máy chủ tự tạo khi đến ngày</div></div>
               <div style={{display:"flex",gap:8,alignItems:"center"}}><button onClick={()=>setTemplateForm({data:emptyTemplate(employees||[],availableDepts[0]),editId:null})} style={{background:"#4f46e5",color:"#fff",border:"none",borderRadius:7,padding:"6px 12px",fontSize:12,cursor:"pointer"}}>+ Thêm mẫu</button><button onClick={()=>setShowRecurring(false)} style={{background:"none",border:"none",cursor:"pointer",fontSize:20,color:"#9ca3af"}}>✕</button></div>
             </div>
             <div style={{padding:18}}>
@@ -1534,7 +1547,7 @@ export default function App() {
                     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Phòng ban</label>{canSeeAll?<select value={templateForm.data.dept} onChange={e=>{const f=(employees||[]).find(emp=>emp.dept===e.target.value);setTemplateForm(tf=>({...tf,data:{...tf.data,dept:e.target.value,eid:f?.id||""}}));}} style={inp}>{DEPTS.map(d=><option key={d} value={d}>{deptLabel(d)}</option>)}</select>:<div style={{...inp,background:"#f9fafb"}}>{templateForm.data.dept}</div>}</div>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Giao cho *</label><select value={templateForm.data.eid} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,eid:e.target.value}}))} style={inp}>{(employees||[]).filter(e=>e.dept===templateForm.data.dept&&isAssignable(e)).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
-                      {templateColOk&&<div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Sản phẩm trong Bảng KPI (mỗi lượt tính theo hệ số sản phẩm; chưa gắn = chưa tính điểm)</label><CatalogPicker items={kpiCatalog} dept={templateForm.data.dept} value={templateForm.data.catalog_code} inp={inp} onPick={it=>setTemplateForm(f=>({...f,data:{...f.data,catalog_code:it?it.code:null}}))}/></div>}
+                      {templateColOk&&<div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Sản phẩm trong Bảng KPI (mỗi lượt tính theo hệ số sản phẩm; chưa gắn = chưa tính điểm)</label><CatalogPicker items={kpiCatalog} dept={templateForm.data.dept} value={templateForm.data.catalog_code} inp={inp} onPick={it=>setTemplateForm(f=>({...f,data:{...f.data,catalog_code:it?it.code:null}}))}/>{qtyColOk&&templateForm.data.catalog_code&&<div style={{marginTop:6}}><QtyField value={templateForm.data.qty} item={kpiCatalog.find(c=>c.code===templateForm.data.catalog_code)} inp={inp} label="Số lượng mỗi lượt" onChange={qty=>setTemplateForm(f=>({...f,data:{...f.data,qty}}))}/></div>}</div>}
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Tần suất</label><select value={templateForm.data.frequency} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,frequency:e.target.value}}))} style={inp}>{FREQUENCIES.map(f=><option key={f.value} value={f.value}>{f.label}</option>)}</select></div>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Hạn chót (ngày sau khi tạo)</label>{templateForm.data.frequency==="daily"?<div style={{...inp,background:"#f9fafb",color:"#6b7280"}} title="Nhiệm vụ hàng ngày luôn có hạn là ngày hôm sau">Ngày hôm sau 🔒</div>:<input type="number" min={1} max={90} value={templateForm.data.deadline_days} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,deadline_days:Number(e.target.value)}}))} style={inp}/>}</div>
                       <div><label style={{fontSize:11,color:"#6b7280",display:"block",marginBottom:3}}>Ưu tiên</label><select value={templateForm.data.prio} onChange={e=>setTemplateForm(f=>({...f,data:{...f.data,prio:e.target.value}}))} style={inp}><option value="high">Cao</option><option value="medium">Trung bình</option><option value="low">Thấp</option></select></div>
@@ -1561,7 +1574,7 @@ export default function App() {
                   <div key={tpl.id} style={{border:"1px solid "+(tpl.active?"#e5e7eb":"#f3f4f6"),borderRadius:10,padding:14,background:tpl.active?"#fff":"#f9fafb",opacity:tpl.active?1:0.65}}>
                     <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:8,marginBottom:8}}>
                       <div style={{flex:1}}><div style={{fontWeight:600,fontSize:14,display:"flex",alignItems:"center",gap:6}}>{tpl.title}{tpl.active?<span style={{background:"#dcfce7",color:"#15803d",fontSize:10,padding:"1px 6px",borderRadius:8}}>Hoạt động</span>:<span style={{background:"#f1f5f9",color:"#6b7280",fontSize:10,padding:"1px 6px",borderRadius:8}}>Tạm dừng</span>}</div>{tpl.description&&<div style={{fontSize:12,color:"#6b7280",marginTop:2}}>{tpl.description}</div>}</div>
-                      <div style={{display:"flex",gap:4,flexShrink:0}}><button onClick={()=>toggleTemplate(tpl.id,!tpl.active)} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:5,background:"#f9fafb",cursor:"pointer",fontSize:11,color:tpl.active?"#b91c1c":"#15803d"}}>{tpl.active?"⏸":"▶"}</button><button onClick={()=>setTemplateForm({data:{title:tpl.title,description:tpl.description||"",dept:tpl.dept,eid:tpl.eid,prio:tpl.prio,frequency:tpl.frequency,deadline_days:tpl.deadline_days,active:tpl.active,next_date:tpl.next_date,collab_eids:tpl.collab_eids||"[]",collab_note:tpl.collab_note||""},editId:tpl.id})} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:5,background:"#f9fafb",cursor:"pointer",fontSize:11}}>✏️</button><button onClick={()=>deleteTemplate(tpl.id)} style={{padding:"3px 8px",border:"1px solid #fca5a5",borderRadius:5,background:"#fff0f0",cursor:"pointer",fontSize:11,color:"#dc2626"}}>🗑️</button></div>
+                      <div style={{display:"flex",gap:4,flexShrink:0}}><button onClick={()=>toggleTemplate(tpl.id,!tpl.active)} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:5,background:"#f9fafb",cursor:"pointer",fontSize:11,color:tpl.active?"#b91c1c":"#15803d"}}>{tpl.active?"⏸":"▶"}</button><button onClick={()=>setTemplateForm({data:{title:tpl.title,description:tpl.description||"",dept:tpl.dept,eid:tpl.eid,prio:tpl.prio,frequency:tpl.frequency,deadline_days:tpl.deadline_days,active:tpl.active,next_date:tpl.next_date,collab_eids:tpl.collab_eids||"[]",collab_note:tpl.collab_note||"",...("catalog_code" in tpl?{catalog_code:tpl.catalog_code||null}:{}),...(qtyColOk?{qty:tpl.qty||1}:{})},editId:tpl.id})} style={{padding:"3px 8px",border:"1px solid #d1d5db",borderRadius:5,background:"#f9fafb",cursor:"pointer",fontSize:11}}>✏️</button><button onClick={()=>deleteTemplate(tpl.id)} style={{padding:"3px 8px",border:"1px solid #fca5a5",borderRadius:5,background:"#fff0f0",cursor:"pointer",fontSize:11,color:"#dc2626"}}>🗑️</button></div>
                     </div>
                     <div style={{display:"flex",flexWrap:"wrap",gap:8,fontSize:12}}><span style={{background:DEPT_COLOR[tpl.dept]+"22",color:DEPT_COLOR[tpl.dept],padding:"2px 8px",borderRadius:8}}>{tpl.dept}</span><span style={{background:"#f1f5f9",color:"#475569",padding:"2px 8px",borderRadius:8}}>{getEmp(tpl.eid)?.name||"–"}</span>{parseJSON(tpl.collab_eids,[]).length>0&&<span title={parseJSON(tpl.collab_eids,[]).map(id=>getEmp(id)?.name).filter(Boolean).join(", ")} style={{background:"#ede9fe",color:"#7c3aed",padding:"2px 8px",borderRadius:8}}>🤝 {parseJSON(tpl.collab_eids,[]).length}</span>}<span style={{background:"#e0e7ff",color:"#4338ca",padding:"2px 8px",borderRadius:8}}>{FREQUENCIES.find(f=>f.value===tpl.frequency)?.label}</span><span style={{background:"#fef9c3",color:"#92400e",padding:"2px 8px",borderRadius:8}}>Deadline: {tpl.frequency==="daily"?"Ngày hôm sau":`${tpl.deadline_days} ngày`}</span><span style={{background:isDue?"#fee2e2":"#f0fdf4",color:isDue?"#b91c1c":"#15803d",padding:"2px 8px",borderRadius:8,fontWeight:500}}>{isDue?"⚡ Đến hạn tạo":`📅 ${fmtDate(tpl.next_date)} (${daysUntil} ngày nữa)`}</span>{tpl.last_created&&<span style={{color:"#9ca3af",padding:"2px 4px"}}>Lần cuối: {fmtDate(tpl.last_created)}</span>}</div>
                   </div>

@@ -46,6 +46,9 @@ export function leaderTodos(p) {
   add("support", "🎧", "trường hợp hỗ trợ/vận hành tháng này và tháng trước chưa xác nhận hoặc chưa gắn sản phẩm (chưa tính điểm)", p.supportWaiting, "amber", { view: "supportcases" });
   add("projsteps", "💰", "bước nhiệm vụ ngân sách chưa gắn sản phẩm trong Bảng KPI — chưa được tính điểm", p.projSteps, "amber", { view: "investment" });
   add("othersteps", "📌", "bước nhiệm vụ khác chưa gắn sản phẩm trong Bảng KPI — chưa được tính điểm", p.otherSteps, "amber", { view: "othertasks" });
+  add("projnodate", "💰", "bước nhiệm vụ ngân sách đã có người chủ trì nhưng chưa ghi hạn — chưa được theo dõi và tính điểm đúng tháng", p.projNoDate, "amber", { view: "investment" });
+  add("othernodate", "📌", "bước nhiệm vụ khác đã có người chủ trì nhưng chưa ghi hạn — KHÔNG được tính điểm", p.otherNoDate, "amber", { view: "othertasks" });
+  add("nowork", "🪑", "nhân viên chưa có việc nào được tính điểm trong tháng này — cần giao việc hoặc gắn sản phẩm", p.noWork, "amber", { view: "employees", personnelTab: "balance" });
   add("overload", "⚖️", "nhân viên đang gánh khối lượng tháng này từ ×1,5 trung vị phòng — cân nhắc cân bằng", p.overloaded, "amber", { view: "employees", personnelTab: "balance" });
   return out;
 }

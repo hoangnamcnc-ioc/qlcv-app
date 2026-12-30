@@ -9,6 +9,7 @@ import { createSession, loginViaRest, verifyJwt, tokenOf } from "./session.js";
 import { createLimiter } from "./limiter.js";
 import { createRpc } from "./rpc.js";
 import { createPassword, usersViaRest } from "./password.js";
+import { createRecurring, startRecurring } from "./recurring.js";
 import { mailConfigured, sendMail } from "../../api/_lib/mail.js";
 
 const PORT = Number(process.env.API_PORT || 3001);
@@ -74,4 +75,5 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) }); else res.end();
   }
 });
+if (dbUrl && process.env.SUPABASE_SERVICE_KEY && process.env.RECURRING !== "off") startRecurring(createRecurring({ base: dbUrl, key: process.env.SUPABASE_SERVICE_KEY }));
 server.listen(PORT, "127.0.0.1", () => console.log(`qlcv-api lắng nghe 127.0.0.1:${PORT}, API_DIR=${API_DIR}`));

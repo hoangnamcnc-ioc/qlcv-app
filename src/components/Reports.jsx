@@ -17,7 +17,7 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
   repTab, setRepTab,
   repMonth, setRepMonth, repYear, setRepYear,
   rankYear, setRankYear,
-  repStats, repStatsPrev, repTasks, repDeptData, repEmpData, repMonthTrend,
+  repStats, repStatsPrev, repTasks, repDeptData, repEmpData, repNoWork = [], repMonthTrend,
   leaderboard, managerBoard, managerLeaderboard,
   lateReasonStats,
   getEmp, setModal, loadComments, approverOf, hideApprovers,
@@ -90,6 +90,11 @@ export default function Reports({ hoursInfo, kpiLeave, kpiGlobal, leftEids, empN
             <ResponsiveContainer width="100%" height={180}><LineChart data={repMonthTrend}><XAxis dataKey="name" tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} allowDecimals={isW} /><Tooltip /><Line type="monotone" dataKey={isW?"totalW":"total"} name="Tổng" stroke="#94a3b8" strokeWidth={2} dot={false} /><Line type="monotone" dataKey={isW?"doneW":"done"} name="HT" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} /></LineChart></ResponsiveContainer>
           </div>
         </div>
+        {repNoWork.length > 0 && (
+          <div style={{ background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: 10, padding: "10px 16px", fontSize: 12.5, color: "#9a3412" }}>
+            🪑 <b>{repNoWork.length} nhân viên chưa có việc nào được tính điểm trong tháng này:</b> {repNoWork.map(e => `${e.name} (${e.dept})`).join(", ")}. Kiểm tra xem chưa được giao việc hay việc chưa gắn sản phẩm KPI.
+          </div>
+        )}
         {repEmpData.length > 0 && (
           <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e5e7eb", overflow: "hidden" }}>
             <div style={{ padding: "10px 16px", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>

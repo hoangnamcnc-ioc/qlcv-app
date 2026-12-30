@@ -4,14 +4,15 @@ import { DEPT_COLOR, SUPPORT_CHANNELS, SUPPORT_CHANNELS_BY_CATEGORY, SUPPORT_CON
 import { todayStr, getFileIcon, parseJSON, getPreviewUrl, fmtDate } from "./helpers";
 import { ViDate } from "./components/ViDate";
 import { askConfirm } from "./dialog";
-import { CatalogPicker } from "./components/KpiCatalog";
+import { CatalogPicker, QtyField } from "./components/KpiCatalog";
+import { qtyOf, vnNum } from "./taskKpi";
 import { catalogMap, coefOf } from "./catalogCoef";
 import { canVerifySupport } from "./approvalRules";
 import { writeTolerant, readAll } from "./dbTolerant";
 
 // ───── Hỗ trợ người dùng/PAHT và vận hành DC — nền tảng số dùng chung (điện thoại/Zalo) ─────
 // Trường hợp được tính điểm KPI khi: (1) đã gắn sản phẩm trong Bảng KPI và (2) lãnh đạo phòng/BGĐ đã xác nhận.
-export default function SupportCases({ catalog, currentUser, employees, getEmp, isMobile, inp, showToast, onScoringChange, uploadFiles, uploadingFiles }) {
+export default function SupportCases({ qtyOk, catalog, currentUser, employees, getEmp, isMobile, inp, showToast, onScoringChange, uploadFiles, uploadingFiles }) {
   const [cases, setCases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -23,7 +24,8 @@ export default function SupportCases({ catalog, currentUser, employees, getEmp, 
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
   const catMap = useMemo(() => catalogMap(catalog), [catalog]);
-  const coef = c => coefOf(c.catalog_code, catMap);
+  const coef = c => coefOf(c.catalog_code, catMap) * qtyOf(c);
+  const qtyPart = () => (qtyOk ? { qty: form.catalog_code ? qtyOf(form) : 1 } : {});
 
   const myEid = currentUser?.employee_id;
   const myDept = getEmp(myEid)?.dept;
@@ -59,12 +61,12 @@ export default function SupportCases({ catalog, currentUser, employees, getEmp, 
     const ver = verify ? { verified_by: currentUser.full_name, verified_at: todayStr } : { verified_by: null, verified_at: null };
     setSaving(true);
     if (form.id) {
-      const upd = { category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty || "medium", catalog_code: form.catalog_code || null, ...ver, created: form.created || todayStr, attachments: JSON.stringify(form.attachments || []) };
+      const upd = { category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty || "medium", catalog_code: form.catalog_code || null, ...qtyPart(), ...ver, created: form.created || todayStr, attachments: JSON.stringify(form.attachments || []) };
       const { error } = await writeTolerant(r => supabase.from("support_cases").update(r).eq("id", form.id), upd);
       if (!error) { setCases(p => p.map(x => x.id === form.id ? { ...x, ...upd } : x)); showToast && showToast("Đã cập nhật"); setForm(null); onScoringChange?.(); }
       else showToast && showToast("Lỗi: " + (error.message || ""), "error");
     } else {
-      const c = { id: `sc${Date.now()}`, category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty || "medium", catalog_code: form.catalog_code || null, ...ver, created: form.created || todayStr, created_by: currentUser.full_name, attachments: JSON.stringify(form.attachments || []) };
+      const c = { id: `sc${Date.now()}`, category: form.category || "support", channel: form.channel, content: form.content.trim(), result: form.result.trim(), eid: form.eid, collab_eids: JSON.stringify(form.collab_eids || []), difficulty: form.difficulty || "medium", catalog_code: form.catalog_code || null, ...qtyPart(), ...ver, created: form.created || todayStr, created_by: currentUser.full_name, attachments: JSON.stringify(form.attachments || []) };
       const { error } = await writeTolerant(r => supabase.from("support_cases").insert(r), c);
       if (!error) { setCases(p => [c, ...p]); showToast && showToast("Đã ghi nhận trường hợp hỗ trợ"); setForm(null); onScoringChange?.(); }
       else showToast && showToast("Lỗi: " + (error.message || ""), "error");
@@ -194,7 +196,7 @@ export default function SupportCases({ catalog, currentUser, employees, getEmp, 
                   <span style={{ background: DEPT_COLOR[emp?.dept] + "22", color: DEPT_COLOR[emp?.dept], fontSize: 11, padding: "2px 7px", borderRadius: 8 }}>{emp?.name || "–"}</span>
                   {parseJSON(c.collab_eids, []).length > 0 && <span style={{ background: "#f5f3ff", color: "#7c3aed", fontSize: 11, padding: "2px 7px", borderRadius: 8 }}>🤝 {parseJSON(c.collab_eids, []).map(id => getEmp(id)?.name).filter(Boolean).join(", ")}</span>}
                   {coef(c) > 0
-                    ? <span title={catMap.get(c.catalog_code)?.name} style={{ background: "#eef2ff", fontSize: 11, padding: "2px 7px", borderRadius: 8, color: "#4338ca" }}>📚 {c.catalog_code} · hệ số {coef(c)}</span>
+                    ? <span title={catMap.get(c.catalog_code)?.name} style={{ background: "#eef2ff", fontSize: 11, padding: "2px 7px", borderRadius: 8, color: "#4338ca" }}>📚 {c.catalog_code}{qtyOf(c) > 1 ? ` × ${qtyOf(c)}` : ""} · hệ số {vnNum(coef(c))}</span>
                     : <span style={{ background: "#fffbeb", fontSize: 11, padding: "2px 7px", borderRadius: 8, color: "#92400e" }}>📚 Chưa gắn sản phẩm KPI</span>}
                   <span style={{ fontSize: 11, color: "#9ca3af" }}>📅 {fmtDate(c.created)}</span>
                   {c.verified_by ? (
@@ -259,6 +261,7 @@ export default function SupportCases({ catalog, currentUser, employees, getEmp, 
             </div>
           </div>
           <CatalogPicker items={catalog} dept={getEmp(form.eid)?.dept} value={form.catalog_code} inp={inp} onPick={it => setForm(f => ({ ...f, catalog_code: it?.code || null }))} />
+          {qtyOk && form.catalog_code && <QtyField value={form.qty} item={catMap.get(form.catalog_code)} inp={inp} onChange={qty => setForm(f => ({ ...f, qty }))} />}
           <div><label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 4 }}>Ngày xử lý</label><ViDate value={form.created} onChange={e => setForm(f => ({ ...f, created: e.target.value }))} style={inp} /></div>
           <div>
             <label style={{ fontSize: 12, color: "#6b7280", display: "block", marginBottom: 6 }}>📎 File kết quả xử lý (ảnh chụp, log, tài liệu...)</label>
