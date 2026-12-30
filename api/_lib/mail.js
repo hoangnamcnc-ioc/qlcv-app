@@ -1,6 +1,7 @@
 // Gửi email: ưu tiên Resend (RESEND_API_KEY), nếu không thì SMTP (SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_SECURE).
 // Chưa cấu hình dịch vụ nào → trả lỗi rõ ràng (hàm nhắc việc vẫn chạy được chế độ ?dry=1 để xem trước).
-export const mailConfigured = () => !!(process.env.RESEND_API_KEY || process.env.SMTP_HOST);
+// Tệp cấu hình mẫu điền sẵn SMTP_HOST của Gmail: chưa có tài khoản gửi thì coi như CHƯA cấu hình
+export const mailConfigured = () => !!(process.env.RESEND_API_KEY || (process.env.SMTP_HOST && (process.env.SMTP_USER || process.env.SMTP_HOST !== "smtp.gmail.com")));
 
 export async function sendMail({ to, subject, html, text }) {
   const from = process.env.MAIL_FROM || "QLCV DAK LAK IOC <onboarding@resend.dev>";

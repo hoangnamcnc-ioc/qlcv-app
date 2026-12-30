@@ -39,7 +39,7 @@ Script tự làm: cài Docker, Node 20, Caddy; sinh khóa và mật khẩu riên
 Sau khi chạy xong:
 1. Mở `https://<tên-miền>`, đăng nhập bằng tài khoản quản trị, **đổi mật khẩu ngay**, rồi xóa `/root/admin-account.txt`.
 2. Trong ứng dụng: **Quản lý nhân sự** tạo phòng/nhân viên, **🔐 Quản lý tài khoản** tạo tài khoản cho Giám đốc và từng người (tài khoản mới dùng mật khẩu mặc định yếu sẽ bị buộc đổi khi đăng nhập).
-3. Bật email nhắc việc: mở `/etc/qlcv/api.env`, điền `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` (và `GEMINI_API_KEY` cho trợ lý AI), rồi `systemctl restart qlcv-api`. Kiểm tra thử:
+3. Bật gửi email (nhắc việc, mã quên mật khẩu): chạy `sudo bash /opt/qlcv/app/deploy/cau-hinh-email.sh` (hỏi hộp thư, gửi thử, đúng mới lưu). Hoặc làm tay: mở `/etc/qlcv/api.env`, điền `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` (và `GEMINI_API_KEY` cho trợ lý AI), rồi `systemctl restart qlcv-api`. Kiểm tra thử:
    `curl -H "Authorization: Bearer $CRON_SECRET" "http://127.0.0.1:3001/api/daily-digest?dry=1"` (`CRON_SECRET` trong `/root/keys.env`).
 
 **Kiểm tra bảo mật ngay sau khi cài** (mật khẩu người dùng không được lộ với khóa công khai):
