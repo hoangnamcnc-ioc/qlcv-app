@@ -54,8 +54,15 @@ end $$;
 
 -- Nhiệm vụ: không tự duyệt, tự chấm, tự dời hạn, tự đổi hệ số cho việc của CHÍNH MÌNH
 create or replace function public.qlcv_chan_tu_duyet() returns trigger language plpgsql as $f$
+declare n jsonb := to_jsonb(new); o jsonb := case when tg_op = 'UPDATE' then to_jsonb(old) else '{}'::jsonb end;
 begin
   if public.app_uid() is null or public.app_top() then return new; end if;
+  -- Giờ và độ khó của việc chưa có mã: nhân viên không được chốt, không ai chốt cho mình, trên 16 giờ do Ban Giám đốc
+  if coalesce(n->>'kpi_set_by', '') <> '' and (n->>'kpi_set_by' is distinct from o->>'kpi_set_by' or n->>'est_hours' is distinct from o->>'est_hours'
+      or n->>'est_difficulty' is distinct from o->>'est_difficulty' or n->>'qty' is distinct from o->>'qty') then
+    if public.app_role() = 'staff' or new.eid is not distinct from public.app_eid() then raise exception 'Không được tự chốt giờ và độ khó cho việc của mình'; end if;
+    if coalesce((n->>'est_hours')::numeric, 0) * coalesce((n->>'qty')::numeric, 1) > 16 then raise exception 'Việc trên 16 giờ do Ban Giám đốc chốt'; end if;
+  end if;
   if tg_op = 'INSERT' then
     if (public.app_role() = 'staff' or new.eid is not distinct from public.app_eid()) and (coalesce(new.completed, false) or coalesce(new.rating, '') <> '') then
       raise exception 'Không được tự tạo việc đã hoàn thành hoặc đã chấm điểm';
@@ -72,7 +79,8 @@ begin
     return new;
   end if;
   if new.deadline is distinct from old.deadline then raise exception 'Không được tự dời hạn việc của mình, hãy đề xuất gia hạn'; end if;
-  if new.catalog_code is distinct from old.catalog_code or new.weight is distinct from old.weight then raise exception 'Không được tự đổi sản phẩm KPI của việc mình'; end if;
+  if new.catalog_code is distinct from old.catalog_code or new.weight is distinct from old.weight or n->>'qty' is distinct from o->>'qty'
+     or n->>'est_hours' is distinct from o->>'est_hours' or n->>'est_difficulty' is distinct from o->>'est_difficulty' then raise exception 'Không được tự đổi sản phẩm KPI của việc mình'; end if;
   return new;
 end $f$;
 drop trigger if exists qlcv_chan_tu_duyet on public.tasks;

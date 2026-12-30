@@ -1,3 +1,5 @@
+import { TaskKpiTags, KpiConfirm } from "./TaskKpi";
+import { hasEst, canSettle, estTotalHours, vnNum, sharesOf, collabPct, DEPT_MAX_HOURS } from "../taskKpi";
 import { useState } from "react";
 import { DEPT_COLOR, RATING, LATE_REASONS } from "../constants";
 import { parseJSON, getFileIcon, getPreviewUrl, forceDownload, fmtDate } from "../helpers";
@@ -58,12 +60,15 @@ export default function TaskModal({
   setForwardModal, setForwardEid,
   loadComments,
   isDeptManager, approveCreateTask, rejectCreateTask,
+  kpiColOk, kpiCatalog, settleTaskKpi,
 }) {
   const [previewImg, setPreviewImg] = useState(null);
   const [chkText, setChkText] = useState("");
   if (!modal) return null;
   // Nhiệm vụ định kỳ HÀNG NGÀY (theo tần suất của mẫu): việc nhanh, làm/chưa làm → bỏ thanh tiến độ % và checklist.
   const isDaily = !!modal.is_daily;
+  const rejectBtn = <button onClick={async () => { const r = await askPrompt("Lý do từ chối (BẮT BUỘC — sẽ được ghi lại làm bằng chứng, tối thiểu 5 ký tự):", ""); if (r !== null) rejectCreateTask(modal.id, r.trim()); }} style={{ fontSize: 13, padding: "8px 16px", border: "1px solid #fca5a5", borderRadius: 8, background: "#fff0f0", color: "#dc2626", cursor: "pointer", fontWeight: 600 }}>❌ Từ chối</button>;
+  const waitSettle = kpiColOk && hasEst(modal) && !modal.kpi_set_by && !modal.pending_create && !modal.create_rejected;
 
 
   return (
@@ -74,9 +79,7 @@ export default function TaskModal({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: 15 }}>Chi tiết</span>
             {modal.template_id && <span style={{ fontSize: 11, background: "#e0e7ff", color: "#4338ca", padding: "2px 8px", borderRadius: 8 }}>🔄 Định kỳ</span>}
-            {!(modal.weight > 0)
-              ? <span title="Người quản lý bấm Sửa để gắn sản phẩm" style={{ fontSize: 11, background: "#fffbeb", color: "#92400e", padding: "2px 8px", borderRadius: 8 }}>📚 Chưa gắn sản phẩm KPI, chưa tính điểm</span>
-              : <span style={{ fontSize: 11, background: "#eef2ff", color: "#4338ca", padding: "2px 8px", borderRadius: 8 }}>📚 {modal.catalog_code} · hệ số {modal.weight}</span>}
+            <TaskKpiTags t={modal} />
           </div>
           <button onClick={() => setModal(null)} style={{ background: "#f3f4f6", border: "none", cursor: "pointer", fontSize: 18, color: "#374151", width: isMobile ? 36 : 28, height: isMobile ? 36 : 28, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>✕</button>
         </div>
@@ -93,16 +96,23 @@ export default function TaskModal({
             isDeptManager ? (
               <div style={{ marginBottom: 12, padding: "12px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 10 }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: "#15803d", marginBottom: 8 }}>🆕 {getEmp(modal.eid)?.name || modal.created_by_name} tự tạo việc này — cần bạn duyệt</div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button onClick={() => approveCreateTask(modal.id)} style={{ fontSize: 13, padding: "8px 16px", border: "none", borderRadius: 8, background: "#16a34a", color: "#fff", cursor: "pointer", fontWeight: 600 }}>✅ Duyệt việc này</button>
-                  <button onClick={async () => { const r = await askPrompt("Lý do từ chối (BẮT BUỘC — sẽ được ghi lại làm bằng chứng, tối thiểu 5 ký tự):", ""); if (r !== null) rejectCreateTask(modal.id, r.trim()); }} style={{ fontSize: 13, padding: "8px 16px", border: "1px solid #fca5a5", borderRadius: 8, background: "#fff0f0", color: "#dc2626", cursor: "pointer", fontWeight: 600 }}>❌ Từ chối</button>
-                </div>
+                {kpiColOk
+                  ? <><div style={{ fontSize: 12, color: "#166534", marginBottom: 6 }}>Kiểm tra lại mã, số lượng, giờ và độ khó, sửa nếu chưa đúng rồi duyệt.</div>
+                    <KpiConfirm key={modal.id} task={modal} items={kpiCatalog} inp={inp} user={currentUser} label="✅ Xác nhận và duyệt" onOk={d => approveCreateTask(modal.id, d)}>{rejectBtn}</KpiConfirm></>
+                  : <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button onClick={() => approveCreateTask(modal.id)} style={{ fontSize: 13, padding: "8px 16px", border: "none", borderRadius: 8, background: "#16a34a", color: "#fff", cursor: "pointer", fontWeight: 600 }}>✅ Duyệt việc này</button>{rejectBtn}</div>}
               </div>
             ) : (
               <div style={{ marginBottom: 12, padding: "10px 14px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10, fontSize: 12.5, color: "#92400e" }}>⏳ Việc bạn tự tạo đang <b>chờ Trưởng phòng duyệt</b> — chưa tính vào công việc chính thức cho tới khi được duyệt.</div>
             )
           )}
+          {waitSettle && (canSettle(currentUser, getEmp(modal.eid), modal)
+            ? <div style={{ marginBottom: 12, padding: "12px 14px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: "#92400e", marginBottom: 8 }}>⏱ Việc chưa có mã, cần bạn chốt giờ và độ khó để được tính điểm</div>
+                <KpiConfirm key={modal.id} task={modal} items={kpiCatalog} inp={inp} user={currentUser} label="✅ Chốt" onOk={d => settleTaskKpi(modal.id, d)} />
+              </div>
+            : <div style={{ marginBottom: 12, padding: "10px 14px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10, fontSize: 12.5, color: "#92400e" }}>⏱ {vnNum(modal.est_hours)} giờ, độ khó {vnNum(modal.est_difficulty)}: đang chờ <b>{estTotalHours(modal) > DEPT_MAX_HOURS ? "Ban Giám đốc" : "cấp trên"}</b> chốt, chưa tính điểm.</div>)}
           <div style={{ fontWeight: 600, fontSize: 16, marginBottom: 8 }}>{modal.title}</div>
+          {hasEst(modal) && modal.kpi_reason && <div style={{ fontSize: 12.5, color: "#92400e", marginBottom: 8 }}>📝 Lý do và đầu ra: {modal.kpi_reason}{modal.kpi_set_by ? ` (${modal.kpi_set_by} chốt lúc ${modal.kpi_set_at || "—"})` : ""}</div>}
           {modal.description && <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 14 }}>{modal.description}</div>}
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 13, marginBottom: 14 }}>
@@ -169,7 +179,7 @@ export default function TaskModal({
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: modal.collab_note ? 8 : 0 }}>
                 {parseJSON(modal.collab_eids, []).map(id => {
                   const emp = getEmp(id);
-                  return emp ? <span key={id} style={{ background: "#fff", border: "1px solid #bbf7d0", color: "#15803d", fontSize: 12, padding: "3px 10px", borderRadius: 20, display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 6, height: 6, borderRadius: "50%", background: DEPT_COLOR[emp.dept] || "#16a34a" }} />{emp.name} <span style={{ color: "#9ca3af", fontSize: 11 }}>({emp.dept})</span></span> : null;
+                  return emp ? <span key={id} style={{ background: "#fff", border: "1px solid #bbf7d0", color: "#15803d", fontSize: 12, padding: "3px 10px", borderRadius: 20, display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 6, height: 6, borderRadius: "50%", background: DEPT_COLOR[emp.dept] || "#16a34a" }} />{emp.name} <span style={{ color: "#9ca3af", fontSize: 11 }}>({emp.dept})</span>{sharesOf(modal) && <b>{collabPct(modal, id)}%</b>}</span> : null;
                 })}
               </div>
               {modal.collab_note && <div style={{ fontSize: 12, color: "#166534", background: "#dcfce7", padding: "6px 10px", borderRadius: 6 }}>📝 {modal.collab_note}</div>}

@@ -7,6 +7,7 @@ import { w, sumW, staffScore, managerScore } from "../scoring";
 import { kpiCfgFor, rankMinMonths } from "../kpiConfig";
 import { catalogMap, coefOf } from "../catalogCoef";
 import { hoursSummary } from "../workHours";
+import { collabPct, sharesOf, ownPart } from "../taskKpi";
 import { stepStatus } from "../stepTasks";
 import { commonFinal } from "../kpiFramework";
 
@@ -149,7 +150,8 @@ export default function useReports({ computed, computedGlobal, employees, curren
   }, [cg, repYear, repMonth]);
   const repDeptData = useMemo(() => DEPTS.map(d => { const dt = repTasks.filter(t => t.dept === d); const done = dt.filter(t => isCompletedStatus(t.status)).length; const over = dt.filter(t => t.status === "overdue").length; const completedLate = dt.filter(t => t.status === "completed_late").length; return { name: d, total: dt.length, done, over, completedLate, rate: dt.length ? Math.round(done / dt.length * 100) : 0, totalW: sumW(dt), doneW: sumW(dt.filter(t => isCompletedStatus(t.status))), overW: sumW(dt.filter(t => t.status === "overdue")), completedLateW: sumW(dt.filter(t => t.status === "completed_late")) }; }), [repTasks]);
 
-  // ── Vai trò phối hợp (collab_eids) trên việc ĐÃ HOÀN THÀNH được tính = 1/2 trọng số của việc chính
+  // ── Việc có chia tỷ lệ (collab_shares): mỗi người tính đúng phần của mình, cả nhóm cộng lại 100%. Việc cũ không chia tỷ lệ:
+  // vai trò phối hợp (collab_eids) trên việc ĐÃ HOÀN THÀNH được tính = 1/2 trọng số của việc chính
   // cho người phối hợp (không phải luôn cố định 0.5 việc — nhiệm vụ định kỳ có trọng số khác 1 thì
   // người phối hợp cũng phải theo đúng tỷ lệ, tránh trường hợp phối hợp việc hàng ngày (0.25) lại
   // được tính nhiều hơn cả người thực hiện chính), cộng thẳng vào tổng số việc/điểm chất lượng/thời hạn
@@ -161,7 +163,8 @@ export default function useReports({ computed, computedGlobal, employees, curren
       if (!isCompletedStatus(t.status)) continue;
       for (const cid of parseJSON(t.collab_eids, [])) {
         if (cid === t.eid) continue; // tránh trùng nếu dữ liệu lỗi gán chính mình vào phối hợp
-        out.push({ id: `collab_${t.id}_${cid}`, eid: cid, deadline: t.deadline, status: t.status, rating: t.rating, collab_eids: "[]", suspicious_completion: false, weight: w(t) * 0.5, requested_at: t.requested_at, completed_at: t.completed_at, rework_count: 0 });
+        out.push({ id: `collab_${t.id}_${cid}`, eid: cid, deadline: t.deadline, status: t.status, rating: t.rating, collab_eids: "[]", suspicious_completion: false, weight: w(t) * collabPct(t, cid) / 100, requested_at: t.requested_at, completed_at: t.completed_at, rework_count: 0, adhoc: !!t.adhoc,
+          ...(sharesOf(t) ? { catalog_code: t.catalog_code, qty: t.qty, est_hours: t.est_hours, kpi_set_by: t.kpi_set_by, share: collabPct(t, cid) / 100 } : {}) });
       }
     }
     return out;
@@ -172,7 +175,7 @@ export default function useReports({ computed, computedGlobal, employees, curren
   const perfIndex = useMemo(() => {
     const byEid = new Map(), byCollab = new Map();
     const push = (map, key, t) => { let a = map.get(key); if (!a) { a = []; map.set(key, a); } a.push(t); };
-    for (const t of [...cg, ...projPseudoTasks, ...otherPseudoTasks, ...supportPseudoTasks, ...collabPseudoTasks]) {
+    for (const t of [...cg.map(ownPart), ...projPseudoTasks, ...otherPseudoTasks, ...supportPseudoTasks, ...collabPseudoTasks]) {
       if (!t.deadline) continue;
       const d = new Date(t.deadline); if (isNaN(d)) continue;
       const ym = `${d.getFullYear()}|${d.getMonth()}`;

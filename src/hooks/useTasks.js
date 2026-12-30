@@ -1,3 +1,4 @@
+import { stampKpi, pickKpi, kpiText, kpiChanged, hasEst, reshare } from "../taskKpi";
 import { useState, useMemo } from "react";
 import { supabase } from "../supabase";
 import { isDailyRecurring } from "../taskNudge";
@@ -80,7 +81,14 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     const full = data.progress === 100, done = full && !selfCreated && canJudge(currentUser, getEmp(data.eid));
     const t = { ...data, id: `t${Date.now()}`, completed: done, ...(done ? { completed_at: new Date().toISOString() } : full ? { completion_requested: true, requested_by: currentUser.full_name, requested_at: nowStr() } : {}), created: todayStr, created_by_id: currentUser.id, created_by_name: currentUser.full_name, self_created: selfCreated, pending_create: selfCreated, forwarded_by: "", deleted: false, history: JSON.stringify(h), rating: "", rating_note: "", rated_by: "", rated_at: "", late_reason: "", late_note: "" }; const { error } = await supabase.from("tasks").insert(t); if (!error) { setTasks(p => [t, ...p]); showToast(selfCreated ? "Đã gửi — chờ Trưởng phòng duyệt việc bạn tự tạo" : "Đã tạo nhiệm vụ"); } else { console.error("Lỗi tạo nhiệm vụ:", error); showToast("Lỗi: " + (error.message || "không tạo được"), "error"); } setSaving(false); return error ? null : t; };
   // Trưởng/Phó phòng (hoặc BGĐ) duyệt việc nhân viên tự tạo -> việc mới chính thức được ghi nhận (tính vào báo cáo).
-  const approveCreateTask = async id => { const task = tasks.find(t => t.id === id); if (!task) return; const h = parseJSON(task.history, []); h.push({ action: "Duyệt việc nhân viên tự tạo", by: currentUser.full_name, at: nowStr() }); const { error } = await supabase.from("tasks").update({ pending_create: false, history: JSON.stringify(h) }).eq("id", id); if (!error) { setTasks(p => p.map(t => t.id === id ? { ...t, pending_create: false, history: JSON.stringify(h) } : t)); setModal(null); showToast("Đã duyệt — việc được chính thức ghi nhận"); } else showToast("Lỗi: " + (error.message || ""), "error"); };
+  const approveCreateTask = async (id, kpi) => { const task = tasks.find(t => t.id === id); if (!task) return; const h = parseJSON(task.history, []); const st = kpi ? pickKpi(stampKpi(kpi, currentUser, getEmp(task.eid), nowStr())) : {}; const was = kpi && kpiChanged(task, st) ? ` (trước: ${kpiText(task)})` : ""; h.push({ action: "Duyệt việc nhân viên tự tạo" + (kpi ? `, xác nhận KPI: ${kpiText(st)}${was}` : ""), by: currentUser.full_name, at: nowStr() }); const patch = { ...st, pending_create: false, history: JSON.stringify(h) }; const { error } = await supabase.from("tasks").update(patch).eq("id", id); if (!error) { setTasks(p => p.map(t => t.id === id ? { ...t, ...patch } : t)); setModal(null); showToast(hasEst(st) && !st.kpi_set_by ? "Đã duyệt. Giờ và độ khó còn chờ Ban Giám đốc chốt mới tính điểm" : "Đã duyệt — việc được chính thức ghi nhận"); } else showToast("Lỗi: " + (error.message || ""), "error"); };
+  // Chốt giờ + độ khó cho việc chưa có mã trong Bảng KPI (hoặc gắn luôn mã có sẵn).
+  const settleTaskKpi = async (id, kpi) => {
+    const task = tasks.find(t => t.id === id); if (!task) return;
+    const st = pickKpi(stampKpi(kpi, currentUser, getEmp(task.eid), nowStr()));
+    if (hasEst(st) && !st.kpi_set_by) { showToast("Tổng giờ vượt mức bạn được chốt, cần Ban Giám đốc", "error"); return; }
+    if (await updateTask(id, st, `Chốt KPI: ${kpiText(st)}${kpiChanged(task, st) ? ` (trước: ${kpiText(task)})` : ""}`)) setModal(null);
+  };
   // Từ chối việc nhân viên tự tạo: BẮT BUỘC nhập lý do (≥5 ký tự). KHÔNG xóa vào thùng rác mà GIỮ LẠI
   // làm BẰNG CHỨNG — đánh dấu create_rejected + lưu lý do/người/thời điểm; loại khỏi mọi danh sách việc
   // đang hoạt động nhưng vẫn tra cứu được ở tab "Việc tự tạo bị từ chối" trong Báo cáo.
@@ -103,10 +111,10 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
   const [forwardModal, setForwardModal] = useState(null);
   const [forwardEid, setForwardEid] = useState("");
   const forwardTask = async () => { if (!forwardModal || !forwardEid) return; const task = forwardModal; const newEmp = getEmp(forwardEid); const oldEmp = getEmp(task.eid);
-    const keepOld = !!task.eid && task.eid !== forwardEid && await askConfirm(`${oldEmp?.name || "Người phụ trách cũ"} có tiếp tục PHỐI HỢP việc này không?\n\nNếu có, người này được tính ½ khối lượng khi việc hoàn thành. Nếu chỉ bàn giao và không làm tiếp, chọn "Không".`, { okText: "Có, giữ phối hợp", cancelText: "Không" });
+    const keepOld = !!task.eid && task.eid !== forwardEid && await askConfirm(`${oldEmp?.name || "Người phụ trách cũ"} có tiếp tục PHỐI HỢP việc này không?\n\nNếu có, người này được tính một phần khối lượng khi việc hoàn thành (mặc định 40%, sửa được trong form Sửa việc; việc cũ tính ½). Nếu chỉ bàn giao và không làm tiếp, chọn "Không".`, { okText: "Có, giữ phối hợp", cancelText: "Không" });
     setSaving(true); const h = parseJSON(task.history, []); h.push({ action: `Chuyển tiếp cho ${newEmp?.name || "?"} thực hiện (phụ trách: ${oldEmp?.name || currentUser.full_name})`, by: currentUser.full_name, at: nowStr() });
     const collab = parseJSON(task.collab_eids, []); if (keepOld && !collab.includes(task.eid)) collab.push(task.eid); const newCollab = collab.filter(id => id !== forwardEid);
-    const updates = { eid: forwardEid, collab_eids: JSON.stringify(newCollab), forwarded_by: currentUser.full_name, forwarded_by_id: currentUser.id, history: JSON.stringify(h) };
+    const updates = { eid: forwardEid, collab_eids: JSON.stringify(newCollab), ...("collab_shares" in task ? { collab_shares: reshare({ ...task }, newCollab) } : {}), forwarded_by: currentUser.full_name, forwarded_by_id: currentUser.id, history: JSON.stringify(h) };
     const { error } = await writeTolerant(r => supabase.from("tasks").update(r).eq("id", task.id), updates); if (!error) { setTasks(p => p.map(t => t.id === task.id ? { ...t, ...updates } : t)); showToast(`Đã chuyển tiếp cho ${newEmp?.name}`); setForwardModal(null); setForwardEid(""); } else { showToast("Lỗi: " + (error.message || "không chuyển được"), "error"); } setSaving(false); };
 
   const [deleteConfirm, setDeleteConfirm] = useState(null);
@@ -377,6 +385,6 @@ export default function useTasks({ tasks, setTasks, employees, currentUser, canS
     filtered, paged, totalPages,
     notifications, unratedTasks, suspiciousTasks, myPendingTaskApprovals, myPendingExtRequests,
     seenKey, markSeen, myAssignedTasks, myNewTasks, myOverdueTasks, myNewTaskIds,
-    pendingCreateTasks, myPendingCreateApprovals, myOwnPendingCreate, approveCreateTask, rejectCreateTask, rejectedCreateTasks,
+    pendingCreateTasks, myPendingCreateApprovals, myOwnPendingCreate, approveCreateTask, settleTaskKpi, rejectCreateTask, rejectedCreateTasks,
   };
 }

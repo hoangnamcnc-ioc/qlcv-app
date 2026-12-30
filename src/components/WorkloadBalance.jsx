@@ -1,3 +1,4 @@
+import { ADHOC_WARN_PCT } from "../taskKpi";
 import { useState, useMemo } from "react";
 import { isRankable, wasActiveIn, deptLabel, DEPTS, DEPT_COLOR } from "../constants";
 import { ViMonth } from "./ViDate";
@@ -69,7 +70,7 @@ export default function WorkloadBalance({ employees, currentUser, loadInfo, hour
               <div style={{ fontSize: 12.5, fontWeight: 600 }}>⏱️ Giờ công so với định mức tháng</div>
               <div style={{ fontSize: 11.5, color: "#9ca3af", marginBottom: 4 }}>Định mức {vn(annualHours)} giờ/năm ÷ 12, trừ 8 giờ cho mỗi ngày nghỉ ngoài phép năm (ốm, thai sản, không lương, đi học). Dưới {LOAD_LOW}%: thiếu việc · trên {LOAD_HIGH}%: quá tải. Chỉ để theo dõi, không đổi điểm KPI.</div>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-                <thead><tr style={{ color: "#6b7280", textAlign: "left" }}><th style={td}>Họ tên</th><th style={td}>Ngày nghỉ</th><th style={td}>Giờ được giao / định mức</th><th style={td}>Đáp ứng</th><th style={td}>Trong đó ước tính</th></tr></thead>
+                <thead><tr style={{ color: "#6b7280", textAlign: "left" }}><th style={td}>Họ tên</th><th style={td}>Ngày nghỉ</th><th style={td}>Giờ được giao / định mức</th><th style={td}>Đáp ứng</th><th style={td}>Trong đó ước tính</th><th style={td}>⚡ Đột xuất</th></tr></thead>
                 <tbody>{people.map(p => {
                   const days = leave?.[ym]?.[p.e.id] || 0;
                   const h = hoursInfo(p.e.id, y, m - 1, mode === "all", annualHours, days);
@@ -83,6 +84,7 @@ export default function WorkloadBalance({ employees, currentUser, loadInfo, hour
                       <td style={td}>{vn(h.hours)} / {vn(h.norm)}</td>
                       <td style={{ ...td, color, fontWeight: 600 }}>{h.pct != null ? `${h.pct}% · ${label}` : label}</td>
                       <td style={{ ...td, color: "#9ca3af" }}>{h.hours ? `${h.estimatedPct}%` : ""}</td>
+                      <td title={h.adhocPct > ADHOC_WARN_PCT ? `Việc đột xuất vượt ${ADHOC_WARN_PCT}% giờ trong tháng, nên xem lại kế hoạch và cách chấm giờ` : ""} style={{ ...td, color: h.adhocPct > ADHOC_WARN_PCT ? "#b45309" : "#9ca3af", fontWeight: h.adhocPct > ADHOC_WARN_PCT ? 600 : 400 }}>{h.adhocPct ? `${h.adhocPct > ADHOC_WARN_PCT ? "⚠️ " : ""}${h.adhocPct}%` : ""}</td>
                     </tr>
                   );
                 })}</tbody>

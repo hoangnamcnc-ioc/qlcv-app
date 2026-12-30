@@ -3,6 +3,7 @@ import { DEPTS, DEPT_COLOR, deptLabel, RATING } from "../constants";
 import { RatingBadge, Chip, PChip } from "./ui";
 import { pendingApprovalDays, fmtDate } from "../helpers";
 import { ViDate, ViMonth } from "./ViDate";
+import { TaskKpiTags } from "./TaskKpi";
 
 // Cảnh báo khi 1 yêu cầu duyệt hoàn thành bị "ngâm" quá lâu — để BGĐ/Trưởng phòng biết ai đang duyệt chậm,
 // không đổ lỗi trễ hạn lên nhân viên đã yêu cầu duyệt đúng hạn.
@@ -11,8 +12,6 @@ const PendingApprovalWarning = ({ t }) => {
   if (t.status !== "pending_approval" || days < 2) return null;
   return <span title={`Đã yêu cầu duyệt ${days} ngày, chưa được xử lý`} style={{ background: "#fef2f2", color: "#b91c1c", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, border: "1px solid #fecaca" }}>⏳ Chờ duyệt {days} ngày</span>;
 };
-
-const NoProduct = () => <span title="Chưa gắn sản phẩm trong Bảng KPI nên chưa được tính điểm. Người quản lý bấm Sửa để gắn." style={{ fontSize: 10.5, background: "#fffbeb", color: "#92400e", border: "1px solid #fde68a", padding: "1px 6px", borderRadius: 8 }}>📚 Chưa gắn KPI</span>;
 
 export default function TaskList({
   isMobile, inp,
@@ -86,7 +85,7 @@ export default function TaskList({
                   <PendingApprovalWarning t={t} />
                   <span style={{ background: DEPT_COLOR[t.dept] + "22", color: DEPT_COLOR[t.dept], fontSize: 11, padding: "2px 7px", borderRadius: 8 }}>{t.dept}</span>
                   <PChip p={t.prio} />
-                  {!(t.weight > 0) && <NoProduct />}
+                  <TaskKpiTags t={t} small />
                   <span style={{ fontSize: 11, color: "#6b7280" }}>{getEmp(t.eid)?.name || "–"}</span>
                   {(t.forwarded_by || t.created_by_name) && <span title="Người giao việc" style={{ fontSize: 11, color: "#9333ea" }}>📤 {t.forwarded_by || t.created_by_name}</span>}
                   <span style={{ fontSize: 11, color: t.status === "overdue" ? "#b91c1c" : "#6b7280", fontWeight: t.status === "overdue" ? 600 : 400 }}>📅 {fmtDate(t.deadline)}</span>
@@ -169,7 +168,7 @@ export default function TaskList({
                     <div onClick={() => { setModal(t); loadComments(t.id); }} style={{ fontWeight: 500, cursor: "pointer", whiteSpace: "normal", wordBreak: "break-word" }} onMouseEnter={e => e.target.style.color = "#4f46e5"} onMouseLeave={e => e.target.style.color = "#111"}>
                       {t.template_id && !String(t.title).startsWith("🔄") && "🔄 "}{myNewTaskIds.has(t.id) && <span style={{ background: "#dc2626", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 8, marginRight: 5 }}>MỚI</span>}{t.title}
                     </div>
-                    {!(t.weight > 0) && <NoProduct />}
+                    <TaskKpiTags t={t} small />
                   </td>
                   <td style={{ padding: "9px 12px" }}><span style={{ background: DEPT_COLOR[t.dept] + "22", color: DEPT_COLOR[t.dept], fontSize: 11, padding: "2px 6px", borderRadius: 8 }}>{t.dept}</span></td>
                   <td style={{ padding: "9px 12px", color: "#6b7280", overflow: "hidden", textOverflow: "ellipsis" }}>
