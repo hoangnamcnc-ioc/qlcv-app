@@ -6,6 +6,7 @@ const Investment = lazy(()=>import("./Investment"));
 const OtherTasks = lazy(()=>import("./OtherTasks"));
 import TaskAIAssist from "./components/TaskAIAssist";
 const HelpGuide = lazy(()=>import("./HelpGuide"));
+const FeatureMap = lazy(()=>import("./FeatureMap.jsx"));
 const DutySchedule = lazy(()=>import("./DutySchedule"));
 const Feedback = lazy(()=>import("./Feedback"));
 const Documents = lazy(()=>import("./Documents"));
@@ -28,6 +29,7 @@ const loadSupport=()=>readAll(c=>supabase.from("support_cases").select(c).eq("de
 import { addKpiVersion, kpiCfgFor, normalizeKpiGlobal, KPI_GLOBAL_DEFAULT } from "./kpiConfig";
 import { setGradingGlobal } from "./constants";
 import { inGradingScope, DEPTS, DEPT_COLOR, deptLabel, isRankable, isAssignable, wasActiveIn, DEFAULT_DEPARTMENTS, setDepartments, ROLES_EMP, VI_MONTHS, VI_DAYS, ROLE_LABELS, FULL_ACCESS, CAN_CREATE, RATING, LATE_REASONS, FREQUENCIES, STATUS, PRIO } from "./constants";
+import { featureRights } from "./functionFlows.js";
 import { addDays, today, todayStr, toLocalYMD, nowStr, parseNowStr, getNextDate, getStatus, isCompletedStatus, parseJSON, getFileIcon, sanitizeFileName, fmtDate, pendingApprovalDays } from "./helpers";
 import { ProgressBar, RoleBadge, RatingBadge, Chip, PChip } from "./components/ui";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -861,7 +863,18 @@ export default function App() {
     transferDept:transferEmployeeDept,
     canManageDept:["admin","director"].includes(currentUser?.role)
   });
-  const navItems=[{id:"dashboard",icon:"📊",label:"Tổng quan"},{id:"myqueue",icon:"🗂️",label:"Việc chờ xử lý",shortLabel:"Chờ xử lý",badge:myQueueTotal},{id:"work",icon:"💼",label:"Công việc"},{id:"calendar",icon:"🗓️",label:"Lịch (Hạn chót/Trực)",shortLabel:"Lịch"},...(canSeeDocumentsTab?[{id:"documents",icon:"📁",label:"Văn bản",badge:docsNeedingAttentionCount}]:[]),{id:"chat",icon:"💬",label:"Chat"},{id:"reports",icon:"📈",label:"Báo cáo"},...(canSeeAll?[{id:"kpitrends",icon:"📉",label:"KPI & Xu hướng",shortLabel:"KPI"}]:[]),{id:"employees",icon:"👥",label:"QL Nhân sự",shortLabel:"Nhân sự"},{id:"feedback",icon:"💡",label:"Góp ý"},{id:"help",icon:"📘",label:"Hướng dẫn"},...(canSeeAll?[{id:"activity",icon:"📜",label:"Nhật ký"}]:[]),...(["admin","director"].includes(currentUser?.role)?[{id:"chatlearn",icon:"🧠",label:"Trợ lý học"}]:[]),...(currentUser?.role==="admin"?[{id:"security",icon:"🔐",label:"Bảo mật"}]:[])];
+  const navItems=[{id:"dashboard",icon:"📊",label:"Tổng quan"},{id:"map",icon:"🧭",label:"Sơ đồ chức năng",shortLabel:"Sơ đồ"},{id:"myqueue",icon:"🗂️",label:"Việc chờ xử lý",shortLabel:"Chờ xử lý",badge:myQueueTotal},{id:"work",icon:"💼",label:"Công việc"},{id:"calendar",icon:"🗓️",label:"Lịch (Hạn chót/Trực)",shortLabel:"Lịch"},...(canSeeDocumentsTab?[{id:"documents",icon:"📁",label:"Văn bản",badge:docsNeedingAttentionCount}]:[]),{id:"chat",icon:"💬",label:"Chat"},{id:"reports",icon:"📈",label:"Báo cáo"},...(canSeeAll?[{id:"kpitrends",icon:"📉",label:"KPI & Xu hướng",shortLabel:"KPI"}]:[]),{id:"employees",icon:"👥",label:"QL Nhân sự",shortLabel:"Nhân sự"},{id:"feedback",icon:"💡",label:"Góp ý"},{id:"help",icon:"📘",label:"Hướng dẫn"},...(canSeeAll?[{id:"activity",icon:"📜",label:"Nhật ký"}]:[]),...(["admin","director"].includes(currentUser?.role)?[{id:"chatlearn",icon:"🧠",label:"Trợ lý học"}]:[]),...(currentUser?.role==="admin"?[{id:"security",icon:"🔐",label:"Bảo mật"}]:[])];
+  // Sơ đồ chức năng: bấm ô nào mở đúng màn hình hoặc hộp thoại đó (cùng thao tác với menu)
+  const mapRights=featureRights({role:currentUser?.role,employeeId:currentUser?.employee_id,canCreate,canSelfCreate,canSeeAll,canDocs:canSeeDocumentsTab,canExec:true}); // tab Xếp loại/Điều hành trong Báo cáo hiện cho mọi vai trò
+  const goFeature=go=>{
+    const acts={create:openCreateTask,recurring:()=>setShowRecurring(true),handoff:openBulkHandoff,delegation:openDelegationModal,users:()=>setUserModal(true),export:()=>setExModal(true),email:openEmailModal,search:()=>{setShowGlobalSearch(true);setGlobalQuery("");},password:()=>{setChangePwdForm({current:"",next:"",confirm:""});setChangePwdError("");setShowChangePwd(true);}};
+    if(go.act){acts[go.act]?.();return;}
+    if(go.personnelTab)setPersonnelTab(go.personnelTab);
+    if(go.repTab)setRepTab(go.repTab);
+    if(go.cal)setCalSubTab(go.cal);
+    if(go.view==="security")loadLoginHistory();
+    setView(go.view);
+  };
   const isWorkView=workSubviews.some(w=>w.id===view);
   const getViewMeta=id=>navItems.find(n=>n.id===id)||workSubviews.find(w=>w.id===id);
   // Nhớ tab con "Công việc" xem gần nhất (theo trình duyệt) để lần sau bấm "Công việc" vào thẳng đó,
@@ -953,7 +966,7 @@ export default function App() {
           </nav>
           <div style={{padding:"10px 14px",borderTop:"1px solid rgba(255,255,255,0.1)",display:"flex",flexDirection:"column",gap:6,flexShrink:0}}>
             {canSeeAll&&<button onClick={()=>setExModal(true)} style={{background:"rgba(99,102,241,0.25)",border:"none",borderRadius:7,padding:"8px 10px",cursor:"pointer",color:"#c7d2fe",fontSize:13,textAlign:"left"}}>📤 Xuất CSV</button>}
-            {isAdmin&&<button onClick={()=>{setPersonnelTab("backup");setView("personnel");}} style={{background:"rgba(16,185,129,0.2)",border:"none",borderRadius:7,padding:"8px 10px",cursor:"pointer",color:"#6ee7b7",fontSize:13,textAlign:"left"}}>💾 Sao lưu dữ liệu</button>}
+            {isAdmin&&<button onClick={()=>{setPersonnelTab("backup");setView("employees");}} style={{background:"rgba(16,185,129,0.2)",border:"none",borderRadius:7,padding:"8px 10px",cursor:"pointer",color:"#6ee7b7",fontSize:13,textAlign:"left"}}>💾 Sao lưu dữ liệu</button>}
             {/* User info + actions */}
             <div style={{background:"rgba(255,255,255,0.05)",borderRadius:8,padding:"8px 10px"}}>
               <div style={{color:"#e0e7ff",fontSize:12,fontWeight:500,marginBottom:2}}>{currentUser.full_name}</div>
@@ -1175,6 +1188,9 @@ export default function App() {
           )}
           {view==="feedback"&&(
             <Feedback currentUser={currentUser} isMobile={isMobile} inp={inp} showToast={showToast} canManage={["admin","director"].includes(currentUser?.role)}/>
+          )}
+          {view==="map"&&(
+            <FeatureMap rights={mapRights} roleLabel={ROLE_LABELS[currentUser?.role]||currentUser?.role} onGo={goFeature}/>
           )}
           {view==="help"&&(
             <HelpGuide isMobile={isMobile}/>

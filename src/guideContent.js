@@ -52,6 +52,8 @@ export const GUIDE_SECTIONS = [
     icon: "🖥️", title: "4. Giao diện chung",
     body: [
       { p: "Máy tính: menu dọc bên trái. Điện thoại: menu ngang cố định ở đáy màn hình, luôn hiển thị khi cuộn." },
+      { h: "Mục 🧭 Sơ đồ chức năng" },
+      { p: "Chức năng xếp theo quy trình làm việc (bước 1, bước 2...). Bấm vào ô để mở thẳng chức năng; mỗi người chỉ thấy những chức năng mình được phép dùng." },
       { h: "Mục 💼 Công việc" },
       { p: "Gom 4 mục liên quan công việc vào 1 chỗ để menu gọn hơn — bấm \"💼 Công việc\" sẽ mở thêm các tab con:" },
       { ul: [
